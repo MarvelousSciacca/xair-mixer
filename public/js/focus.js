@@ -97,6 +97,9 @@ export function createFocus({ mixer, strips, links, editor, layers, onLayer }) {
   const byId = new Map(strips.map(s => [s.id, s]));
   const nameOf = s => mixer.get(`${s.base}/config/name`) || s.label;
   let editing = false;
+  // scelta multipla: si tiene premuto uno strumento, poi si toccano gli altri
+  const picked = new Set();
+  const picking = () => picked.size > 0;
 
   const root = h('div', 'focus-view');
   root.hidden = true;
@@ -107,6 +110,10 @@ export function createFocus({ mixer, strips, links, editor, layers, onLayer }) {
       <button class="btn ghost focus-add" type="button" hidden>+ Strumento</button>
       <button class="toggle focus-edit" type="button" aria-pressed="false">Modifica</button>
       <button class="btn ghost focus-exit" type="button">Esci</button>
+      <span class="focus-picked value" aria-live="polite" hidden></span>
+      <button class="btn ghost focus-all" type="button" hidden>Tutti</button>
+      <button class="btn danger focus-delete" type="button" hidden>Elimina</button>
+      <button class="btn focus-done" type="button" hidden>Fine</button>
     </header>
     <div class="stage-wrap">
       <div class="stage" role="group" aria-label="Palco">
@@ -137,14 +144,50 @@ export function createFocus({ mixer, strips, links, editor, layers, onLayer }) {
 
   // --- disegno ------------------------------------------------------------------------------------
   function render() {
+    for (const id of picked) if (!stage.items.some(i => i.id === id)) picked.delete(id);
     list.replaceChildren(...stage.items.map(itemEl));
+    chrome();
+  }
+  // tutto tranne gli strumenti: intestazione, suggerimento, segni della scelta multipla
+  function chrome() {
+    const many = picking();
     $('.stage-empty').hidden = stage.items.length > 0;
-    $('.focus-add').hidden = !editing;
+    $('.focus-add').hidden = !editing || many;
+    $('.focus-edit').hidden = many;
+    $('.focus-exit').hidden = many;
+    for (const c of ['.focus-picked', '.focus-all', '.focus-delete', '.focus-done']) $(c).hidden = !many;
+    $('.focus-picked').textContent = `${picked.size} ${t(picked.size === 1 ? 'selezionato' : 'selezionati')}`;
+    $('.focus-all').hidden = !many || picked.size === stage.items.length;
     $('.focus-edit').setAttribute('aria-pressed', String(editing));
     root.classList.toggle('editing', editing);
-    $('.focus-tip').textContent = editing
-      ? t('Trascina gli strumenti dove stanno sul palco; toccane uno per cambiarlo.')
-      : stage.items.length ? t('Tocca uno strumento per il suo volume; M e S sull’icona per mute e solo.') : '';
+    root.classList.toggle('picking', many);
+    for (const w of list.querySelectorAll('.stage-item')) {
+      const on = picked.has(w.dataset.id);
+      w.classList.toggle('picked', on);
+      const b = w.querySelector('.stage-hit');
+      if (many) b.setAttribute('aria-pressed', String(on)); else b.removeAttribute('aria-pressed');
+    }
+    $('.focus-tip').textContent = many
+      ? t('Tocca altri strumenti per sceglierli; trascinane uno per spostarli insieme.')
+      : editing
+        ? t('Trascina gli strumenti dove stanno sul palco; toccane uno per cambiarlo, tieni premuto per sceglierne più di uno.')
+        : stage.items.length ? t('Tocca uno strumento per il suo volume; M e S sull’icona per mute e solo.') : '';
+  }
+  function togglePick(it) {
+    if (picked.has(it.id)) picked.delete(it.id); else picked.add(it.id);
+    haptic();
+    chrome();
+  }
+  function startPicking(it) {
+    if (!editing) { editing = true; select(null); }
+    picked.add(it.id);
+    haptic(true);
+    chrome();
+    announce(t('Scelta multipla: tocca altri strumenti per sceglierli.'));
+  }
+  function stopPicking() {
+    picked.clear();
+    chrome();
   }
 
   function itemEl(it) {
@@ -213,45 +256,71 @@ export function createFocus({ mixer, strips, links, editor, layers, onLayer }) {
 
   // --- tocco e trascinamento ------------------------------------------------------------------------
   function attachPointer(b, wrap, it) {
-    let drag = null;
+    let drag = null, longTimer = 0;
+    // tenere premuto (senza muoversi) avvia la scelta multipla, anche fuori da Modifica
+    b.addEventListener('contextmenu', e => e.preventDefault());
     b.addEventListener('pointerdown', e => {
-      if (!editing || e.button !== 0) return;
-      drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false };
-      b.setPointerCapture?.(e.pointerId);
+      if (e.button !== 0) return;
+      drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, long: false };
+      if (editing) b.setPointerCapture?.(e.pointerId);
+      clearTimeout(longTimer);
+      if (!picking()) longTimer = setTimeout(() => {
+        if (!drag || drag.moved) return;
+        drag.long = true;
+        startPicking(it);
+        b.setPointerCapture?.(drag.id);
+      }, 450);
     });
     b.addEventListener('pointermove', e => {
-      if (!drag || e.pointerId !== drag.id) return;
+      if (!drag || e.pointerId !== drag.id || !editing) return;
       if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
-      if (!drag.moved) { drag.moved = true; wrap.classList.add('dragging'); haptic(); }
+      if (!drag.moved) {
+        drag.moved = true;
+        clearTimeout(longTimer);
+        // si trascina uno strumento scelto: si spostano tutti quelli scelti
+        const group = picked.has(it.id) ? stage.items.filter(i => picked.has(i.id)) : [it];
+        drag.group = group.map(i => ({ i, x: i.x, y: i.y, el: list.querySelector(`.stage-item[data-id="${i.id}"]`) }));
+        drag.group.forEach(g => g.el?.classList.add('dragging'));
+        haptic();
+      }
       const r = stageEl.getBoundingClientRect();
-      it.x = clamp((e.clientX - r.left) / r.width, 0.04, 0.96);
-      it.y = clamp((e.clientY - r.top) / r.height, 0.06, 0.94);
-      wrap.style.left = `${it.x * 100}%`;
-      wrap.style.top = `${it.y * 100}%`;
+      const dx = (e.clientX - drag.x0) / (r.width || 1), dy = (e.clientY - drag.y0) / (r.height || 1);
+      for (const g of drag.group) {
+        g.i.x = clamp(g.x + dx, 0.04, 0.96);
+        g.i.y = clamp(g.y + dy, 0.06, 0.94);
+        if (g.el) { g.el.style.left = `${g.i.x * 100}%`; g.el.style.top = `${g.i.y * 100}%`; }
+      }
     });
     const end = e => {
+      clearTimeout(longTimer);
       if (!drag || e.pointerId !== drag.id) return;
-      if (drag.moved) { save(); haptic(true); b.dataset.dragged = String(Date.now()); }
-      wrap.classList.remove('dragging');
+      if (drag.moved) { save(); haptic(true); }
+      if (drag.moved || drag.long) b.dataset.dragged = String(Date.now());
+      drag.group?.forEach(g => g.el?.classList.remove('dragging'));
       drag = null;
     };
     b.addEventListener('pointerup', end);
     b.addEventListener('pointercancel', end);
-    b.addEventListener('click', () => {
-      if (Date.now() - Number(b.dataset.dragged || 0) < 300) return; // era un trascinamento
-      if (editing) edit(it);
+    b.addEventListener('click', e => {
+      if (Date.now() - Number(b.dataset.dragged || 0) < 300) return; // era un trascinamento o una pressione lunga
+      if (picking()) togglePick(it);
+      else if (editing && e.shiftKey) startPicking(it); // computer: Maiusc + clic
+      else if (editing) edit(it);
       else openTarget(it);
     });
-    // con la tastiera, in Modifica, le frecce spostano lo strumento
+    // con la tastiera, in Modifica, le frecce spostano lo strumento (o tutti quelli scelti)
     b.addEventListener('keydown', e => {
       if (!editing) return;
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
       if (!d) return;
       e.preventDefault();
-      it.x = clamp(it.x + d[0] * 0.02, 0.04, 0.96);
-      it.y = clamp(it.y + d[1] * 0.02, 0.06, 0.94);
-      wrap.style.left = `${it.x * 100}%`;
-      wrap.style.top = `${it.y * 100}%`;
+      const group = picked.has(it.id) ? stage.items.filter(i => picked.has(i.id)) : [it];
+      for (const g of group) {
+        g.x = clamp(g.x + d[0] * 0.02, 0.04, 0.96);
+        g.y = clamp(g.y + d[1] * 0.02, 0.06, 0.94);
+        const el = list.querySelector(`.stage-item[data-id="${g.id}"]`);
+        if (el) { el.style.left = `${g.x * 100}%`; el.style.top = `${g.y * 100}%`; }
+      }
       save();
     });
   }
@@ -490,7 +559,26 @@ export function createFocus({ mixer, strips, links, editor, layers, onLayer }) {
   stageEl.addEventListener('click', e => { if (!e.target.closest('.stage-item')) select(null); });
 
   // --- pulsanti -----------------------------------------------------------------------------------
-  $('.focus-edit').addEventListener('click', () => { editing = !editing; haptic(); select(null); render(); });
+  $('.focus-edit').addEventListener('click', () => { editing = !editing; picked.clear(); haptic(); select(null); render(); });
+  $('.focus-done').addEventListener('click', () => { stopPicking(); haptic(); });
+  $('.focus-all').addEventListener('click', () => { stage.items.forEach(i => picked.add(i.id)); haptic(); chrome(); });
+  $('.focus-delete').addEventListener('click', async () => {
+    const n = picked.size;
+    if (!n) return;
+    const sure = await ask({
+      title: n === 1 ? t('Eliminare lo strumento?') : `${t('Eliminare gli strumenti selezionati?')} (${n})`,
+      message: t('Li togli solo dalla pianta del palco: i canali non cambiano.'),
+      confirmText: 'Elimina',
+      danger: true,
+    });
+    if (!sure) return;
+    stage.items = stage.items.filter(i => !picked.has(i.id));
+    picked.clear();
+    save();
+    haptic(true);
+    render();
+    announce(`${n} ${t('strumenti eliminati')}`);
+  });
   $('.focus-add').addEventListener('click', () => edit(null));
   $('.focus-first').addEventListener('click', () => { editing = true; render(); edit(null); });
   $('.focus-auto').addEventListener('click', () => {
@@ -509,7 +597,10 @@ export function createFocus({ mixer, strips, links, editor, layers, onLayer }) {
     announce(`${items.length} ${t('strumenti sul palco')}`);
   });
   $('.focus-exit').addEventListener('click', () => exit());
-  root.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('dialog[open]') && !editorOpen()) exit(); });
+  root.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || document.querySelector('dialog[open]') || editorOpen()) return;
+    if (picking()) stopPicking(); else exit();
+  });
   const editorOpen = () => !!document.querySelector('.editor:not([hidden])');
   // il nome dei canali cambia: le etichette "Ch 3 · Voce" si aggiornano alla prossima apertura
 
@@ -526,6 +617,7 @@ export function createFocus({ mixer, strips, links, editor, layers, onLayer }) {
     editor.close?.();
     root.hidden = true;
     editing = false;
+    picked.clear();
     select(null);
     clearInterval(meterTimer);
     document.body.classList.remove('focus-mode');

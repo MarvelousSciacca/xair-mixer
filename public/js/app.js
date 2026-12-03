@@ -32,6 +32,7 @@ import { startLiquidGlass } from './liquid-glass.js';
 import { startPerfWatch } from './perf.js';
 import { createFeedbackUI } from './feedback-ui.js';
 import { createLayers } from './layers.js';
+import { createStacks } from './stacks.js';
 import { createFocus } from './focus.js';
 import { startVoiceGuide } from './speech.js';
 import { splashDone } from './splash.js';
@@ -114,6 +115,7 @@ const editor = createEditor(mixer, strips, { rta, feedback, links });
 const stripsEl = document.getElementById('strips');
 const mainEl = document.getElementById('main-strip');
 const stripEls = new Map();
+let stacks = null; // cartelle dei layer (stacks.js), create dopo le schede
 for (const s of strips) {
   const el = createStrip(mixer, s, { onEdit: openEditor, onProcess: editor.open, editable: hasProcessing(s), links });
   stripEls.set(s.id, el);
@@ -164,6 +166,7 @@ for (let n = 1; n <= 10; n++) {
 }
 function setFaderTarget(n) {
   for (const s of strips) stripEls.get(s.id).setSend?.(n);
+  stacks?.setSend(n);
   const target = n === null ? null : n <= 6 ? `bus${n}` : `fxsend${n - 6}`;
   for (const [id, el] of stripEls) el.classList.toggle('send-target', id === target);
   document.body.classList.toggle('sends-on-fader', n !== null);
@@ -204,10 +207,13 @@ document.querySelector('.topbar .tabs').addEventListener('keydown', e => {
   e.preventDefault();
   all[(i + dir + all.length) % all.length].focus();
 });
+// cartelle dei layer nella pagina dei canali (volume unico, si aprono per vedere i canali)
+stacks = createStacks({ mixer, strips, stripEls, stripsEl, links, onEditLayer: id => layers.edit(id) });
 const layers = createLayers({
   mixer, strips, stripEls, stripsEl, links,
   tabsEl: document.querySelector('.topbar .tabs'),
   onSelect: id => showTab(id ? 'layer' : 'input', id),
+  onChange: list => stacks.refresh(list),
 });
 // con l'effetto vetro la scelta attiva di schede e selettori è una lente che scivola (e si trascina)
 startLiquidGlass();
@@ -484,6 +490,9 @@ function openEditor(strip) {
   swatches.querySelectorAll('.swatch').forEach(s => s.setAttribute('aria-pressed', String(Number(s.dataset.index) === color)));
   autoIcon();
   editDialog.showModal();
+  // si apre per rinominare: cursore nel nome, già tutto selezionato (si scrive sopra)
+  editName.focus();
+  editName.select();
 }
 
 document.getElementById('edit-cancel').addEventListener('click', () => editDialog.close());

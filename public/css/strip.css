@@ -355,3 +355,26 @@ body[data-tab="meters"] .strips { display: none; }
   .status .status-text { display: none; }
   .status .status-short { display: inline; }
 }
+
+/* --- cartelle dei layer (stacks.js): nella pagina dei canali al posto dei canali del layer --------- */
+.strips:not([data-group="layer"]) .strip.in-stack:not(.stack-shown) { display: none; }
+.strips[data-group="layer"] .strip-stack { display: none; }
+.strip-stack { background: var(--ol-surface-alt, var(--panel)); box-shadow: inset 0 0 0 1px var(--ol-line, var(--line)); }
+.strip-stack .stack-toggle { gap: 4px; }
+.strip-stack .stack-chev { flex: none; font-size: 15px; line-height: 1; transition: transform .2s ease-out; color: var(--ol-ink-muted, var(--muted)); }
+.strip-stack.stack-open .stack-chev { transform: rotate(90deg); }
+.strip-stack.stack-open { box-shadow: inset 0 0 0 1px var(--ol-ink, var(--text)); }
+.stack-list { list-style: none; margin: 6px 0 0; padding: 0 2px; display: grid; gap: 3px; font-size: 11px; color: var(--ol-ink-muted, var(--muted)); max-height: 30vh; overflow: hidden; }
+.stack-list li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 3px 6px; border-radius: 6px; background: var(--ol-surface, rgba(0,0,0,.2)); }
+.strip-stack .label { color: var(--ol-ink, var(--text)); font-weight: 600; }
+/* canali della cartella aperta: una fascia sotto che li lega alla cartella */
+.strip.in-stack.stack-shown { box-shadow: inset 0 -3px 0 var(--ol-ink-muted, var(--muted)); }
+.strip.in-stack.stack-shown.stack-last { margin-right: 10px; }
+@media (prefers-reduced-motion: reduce) { .strip-stack .stack-chev { transition: none; } }
+.strip-stack .stack-edit { display: flex; align-items: center; justify-content: center; gap: 3px; }
+.strip-stack .stack-edit .ch-icon { width: 13px; height: 13px; flex: none; }
+/* nome della strip: tenendolo premuto si rimpicciolisce appena, così si capisce che sta per aprire nome e colore */
+.scribble { transition: transform .45s ease-out; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.scribble.pressing { transform: scale(.94); }
+.strip .label { cursor: default; -webkit-user-select: none; user-select: none; }
+@media (prefers-reduced-motion: reduce) { .scribble { transition: none; } }

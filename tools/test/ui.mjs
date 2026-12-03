@@ -228,7 +228,7 @@ await test('Vista: nascondere e rimostrare canali', async () => {
 });
 
 await test('pannello canale: preset e schede', async () => {
-  $('.strip[data-id=ch1] .label').click();
+  $('.strip[data-id=ch1] .scribble').click();
   assert(!$('.editor').hidden, 'pannello chiuso');
   assert($('.editor .preset-select'), 'menu dei preset mancante');
   for (const t of $$('.editor-tabs .tab')) { t.click(); await sleep(50); }
@@ -236,7 +236,7 @@ await test('pannello canale: preset e schede', async () => {
 });
 
 await test('doppio tocco: punto dell\'EQ grafico a 0 dB', async () => {
-  $('.strip[data-id=ch1] .label').click();
+  $('.strip[data-id=ch1] .scribble').click();
   $('.editor-tabs .tab[data-tab=eq]').click();
   await sleep(100);
   await until(() => !near(simValue('/ch/01/eq/2/g'), 0.5, 0.01), 3000, 'banda 2 già a 0 dB');
@@ -252,7 +252,7 @@ await test('doppio tocco: punto dell\'EQ grafico a 0 dB', async () => {
 
 await test('EQ grafico di bus e main: si sceglie il tipo e si azzera', async () => {
   for (const [id, base] of [['bus1', '/bus/1'], ['lr', '/lr']]) {
-    $(`.strip[data-id=${id}] .label`).click();
+    $(`.strip[data-id=${id}] .scribble`).click();
     $('.editor-tabs .tab[data-tab=eq]').click();
     await sleep(50);
     const peq = $('.editor .eq-peq'), geq = $('.editor .eq-geq');
@@ -391,6 +391,8 @@ await test('blocco: ferma la tastiera e si sblocca tenendo premuto', async () =>
 const { encode: oscEncode } = await import(`${ROOT}/server/osc.js`);
 const udp = (await import('node:dgram')).default.createSocket('udp4');
 const simSend = (address, type, value) => udp.send(oscEncode(address, value === undefined ? [] : [{ type, value }]), SIM_PORT, '127.0.0.1');
+// tenere premuto il nome della strip (da tastiera: F2) apre nome, colore e icona
+const holdName = strip => strip.querySelector('.scribble').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
 const confirmAsk = () => $('dialog.ask-dialog[open] button[type=submit]').click();
 
 await test('copia/incolla: gate ed EQ da un canale all\'altro, mai la +48V', async () => {
@@ -399,7 +401,7 @@ await test('copia/incolla: gate ed EQ da un canale all\'altro, mai la +48V', asy
   simSend('/headamp/09/phantom', 'i', 1);
   simSend('/headamp/10/phantom', 'i', 0);
   await sleep(400);
-  $('.strip[data-id=ch9] .label').click();
+  $('.strip[data-id=ch9] .scribble').click();
   $('.editor .ed-copy').click();
   assert($('.editor .ed-paste').disabled, 'Incolla attivo sullo stesso canale');
   $('.editor .next').click();
@@ -644,8 +646,8 @@ await test('accessibilità: fader, pan e manopole si regolano come cursori (Voic
   pan.value = '20';
   pan.dispatchEvent(new w.Event('input', { bubbles: true }));
   // manopola del guadagno della banda 2 nell'EQ (pannello aperto da tastiera o screen reader: focus sul nome)
-  strip.querySelector('.label').focus();
-  strip.querySelector('.label').click();
+  strip.querySelector('.scribble').focus();
+  strip.querySelector('.scribble').click();
   assert(w.document.activeElement === $('.editor .close'), 'il focus non entra nel pannello');
   [...$$('.editor-tabs .tab')].find(x => x.textContent === 'EQ').click();
   const gain = $$('.eq-band')[1].querySelector('.eq-gain .sr-range');
@@ -657,7 +659,7 @@ await test('accessibilità: fader, pan e manopole si regolano come cursori (Voic
   gain.value = '50';
   gain.dispatchEvent(new w.Event('input', { bubbles: true }));
   $('.editor .close').click();
-  assert(w.document.activeElement === strip.querySelector('.label'), 'alla chiusura il focus non torna alla strip');
+  assert(w.document.activeElement === strip.querySelector('.scribble'), 'alla chiusura il focus non torna alla strip');
 });
 
 await test('accessibilità: annunci a voce, dimensione e contrasto', async () => {
@@ -826,12 +828,12 @@ await test('modelli X Air: il mixer virtuale XR12 mostra solo le sue prese, il m
   const opts = [...$('.rt-in select').options];
   assert(opts[11].disabled === false && opts[12].disabled === true, 'In 13 sceglibile su XR12');
   // canale 13: niente preamp suo, l'avviso sì; canale 5: guadagno sì, +48V no
-  $('.strip[data-id=ch13] .label').click();
+  $('.strip[data-id=ch13] .scribble').click();
   $('.editor-tabs .tab[data-tab=input]').click();
   await sleep(50);
   assert($('.editor [data-input="13"]') && $('.editor [data-no-input="13"]'), 'ch13: preamp e avviso non marcati');
   $('.editor .close').click();
-  $('.strip[data-id=ch5] .label').click();
+  $('.strip[data-id=ch5] .scribble').click();
   $('.editor-tabs .tab[data-tab=input]').click();
   await sleep(50);
   assert($('.editor [data-mic="5"]'), 'ch5: +48V non marcato');
@@ -866,7 +868,7 @@ await test('effetto vetro: la scelta attiva è una lente con le scritte ingrandi
   const theme = $$('.settings-dialog .choice').find(c => c.querySelector('.choice-label')?.textContent === 'Tema');
   assert(theme?.querySelector('.segmented.has-lens .tab-lens .tab-ghost.sel'), 'selettore Tema senza lente');
   $('.settings-dialog .st-close').click();
-  $('.strip[data-id=ch1] .label').click();
+  $('.strip[data-id=ch1] .scribble').click();
   await sleep(80);
   assert($('.editor-tabs.has-lens .tab-lens'), 'pagine del canale senza lente');
   $('.editor .close').click();
@@ -891,7 +893,7 @@ await test('gain automatico: regole prudenti', async () => {
 });
 
 await test('gain automatico: ascolta, propone, applica solo con conferma, ripristina', async () => {
-  $('.strip[data-id=ch3] .label').click();
+  $('.strip[data-id=ch3] .scribble').click();
   $('.editor-tabs .tab[data-tab=input]').click();
   await sleep(100);
   const before = simValue('/headamp/03/gain');
@@ -929,15 +931,15 @@ await test('icone dei canali: dal nome, scelta a mano, nessuna, spente', async (
   const strip = $('.strip[data-id=ch1]');
   const name = strip.querySelector('.scribble-name').textContent;
   assert(!!strip.querySelector('.scribble .ch-icon') === !!guessIcon(name), `icona automatica per "${name}"`);
-  strip.querySelector('.scribble').click();
+  holdName(strip);
   const pick = c => $(`#icon-picker [data-choice="${c}"]`).click();
   pick('sax');
   saveEdit();
   await sleep(50);
   assert(strip.querySelector('.scribble .ch-icon')?.innerHTML === $('#icon-picker [data-choice="sax"] svg').innerHTML, 'icona scelta a mano');
-  strip.querySelector('.scribble').click(); pick('none'); saveEdit(); await sleep(50);
+  holdName(strip); pick('none'); saveEdit(); await sleep(50);
   assert(!strip.querySelector('.scribble .ch-icon'), 'nessuna icona');
-  strip.querySelector('.scribble').click(); pick('auto'); saveEdit(); await sleep(50);
+  holdName(strip); pick('auto'); saveEdit(); await sleep(50);
   const { setIconsShown } = await import(`${ROOT}/public/js/icons.js`);
   setIconsShown(false);
   assert(!$$('.scribble .ch-icon').length, 'icone spente in Impostazioni');
@@ -946,7 +948,7 @@ await test('icone dei canali: dal nome, scelta a mano, nessuna, spente', async (
 });
 
 await test('preset e icone: caricando "Tromba" propone nome e icona del canale', async () => {
-  $('.strip[data-id=ch14] .label').click();
+  $('.strip[data-id=ch14] .scribble').click();
   $('.editor-tabs .tab[data-tab=input]').click();
   await sleep(100);
   const sel = $('.editor .preset-select');
@@ -1037,6 +1039,124 @@ await test('Focus: pianta del palco dai nomi dei canali, apre canale e layer, sa
   assert(opened === 'drums', 'layer non aperto');
   views.at(-1).remove();
   w.localStorage.removeItem('xair.layers');
+});
+
+await test('Focus: tieni premuto per scegliere più strumenti, poi eliminarli o spostarli insieme', async () => {
+  w.localStorage.removeItem('airdesk.stage');
+  $('#focus-btn').click();
+  $('.focus-auto').click();
+  $('.focus-edit').click(); // fuori da Modifica: la pressione lunga funziona lo stesso
+  const view = $('.focus-view');
+  const ev = (el, type) => el.dispatchEvent(new w.MouseEvent(type, { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+  const hits = () => $$('.stage-item .stage-hit');
+  const total = hits().length;
+  const first = hits()[0];
+  ev(first, 'pointerdown');
+  await sleep(520);
+  ev(first, 'pointerup');
+  first.click(); // il clic che segue la pressione lunga non deve togliere la scelta
+  assert(view.classList.contains('picking') && view.classList.contains('editing'), 'scelta multipla non avviata');
+  assert($$('.stage-item.picked').length === 1, 'il primo strumento non è scelto');
+  assert(!$('.focus-delete').hidden && $('.focus-edit').hidden, 'intestazione della scelta mancante');
+  hits()[1].click();
+  hits()[2].click();
+  assert($$('.stage-item.picked').length === 3 && $('.focus-picked').textContent.startsWith('3'), 'tocchi non aggiunti alla scelta');
+  hits()[2].click();
+  assert($$('.stage-item.picked').length === 2, 'un secondo tocco non toglie lo strumento');
+  // le frecce spostano tutti quelli scelti
+  const ids = $$('.stage-item.picked').map(e => e.dataset.id);
+  const pos = () => JSON.parse(w.localStorage.getItem('airdesk.stage')).items.filter(i => ids.includes(i.id)).map(i => i.x);
+  const x0 = pos();
+  hits()[0].dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assert(pos().every((x, i) => x > x0[i]), 'gli strumenti scelti non si spostano insieme');
+  // elimina con conferma
+  $('.focus-delete').click();
+  await confirmAsk();
+  assert(hits().length === total - 2 && !view.classList.contains('picking'), 'eliminazione multipla non riuscita');
+  assert(JSON.parse(w.localStorage.getItem('airdesk.stage')).items.length === total - 2, 'eliminazione non salvata');
+  // Tutti + Fine
+  ev(hits()[0], 'pointerdown'); await sleep(520); ev(hits()[0], 'pointerup');
+  $('.focus-all').click();
+  assert($$('.stage-item.picked').length === total - 2, 'Tutti non sceglie tutto');
+  $('.focus-done').click();
+  assert(!view.classList.contains('picking') && $$('.stage-item.picked').length === 0, 'Fine non chiude la scelta');
+  $('.focus-exit').click();
+});
+
+await test('cartelle dei layer: un volume unico per i canali del layer, si apre per vederli', async () => {
+  const { shiftFaders, planStacks } = await import(`${ROOT}/public/js/stacks.js`);
+  const { faderToDb, dbToFader } = await import(`${ROOT}/public/js/mixer.js`);
+  // sposta tutti dello stesso numero di dB, -∞ resta -∞, niente oltre +10
+  const from = [dbToFader(-10), dbToFader(-4), 0];
+  const to = shiftFaders(from, dbToFader(2)); // il più alto (-4) va a +2: +6 dB a tutti
+  assert(Math.abs(faderToDb(to[0]) + 4) < 0.3 && Math.abs(faderToDb(to[1]) - 2) < 0.3 && to[2] === 0, `spostamento sbagliato: ${to.map(faderToDb)}`);
+  assert(shiftFaders(from, 0).every(v => v === 0), 'giù in fondo: tutti a -∞');
+  assert(planStacks([{ id: 'x', strips: ['ch1'] }], new Map([['ch1', { id: 'ch1', group: 'input' }]])).length === 0, 'una cartella con un solo canale');
+  // crea un layer dalla barra delle schede: in Ingressi diventa una cartella
+  $('.tab-add').click();
+  const dlg = $('dialog.layer-dialog[open]');
+  dlg.querySelector('.ly-name').value = 'Batteria';
+  const picks = [...dlg.querySelectorAll('.ly-pick')].filter(b => !b.hidden);
+  picks.slice(1, 4).forEach(b => b.click()); // ch2, ch3, ch4
+  dlg.querySelector('form').dispatchEvent(Object.assign(new w.Event('submit', { cancelable: true }), { submitter: dlg.querySelector('.ly-save') }));
+  $$('.topbar .tab[data-group="input"]')[0].click();
+  const stack = $('.strip-stack');
+  assert(stack && stack.querySelector('.scribble-name').textContent === 'Batteria', 'cartella mancante');
+  const ch2 = $('.strip[data-id="ch2"]');
+  assert(ch2.classList.contains('in-stack') && !ch2.classList.contains('stack-shown'), 'i canali del layer non sono nella cartella');
+  assert(stack.nextElementSibling === ch2, 'la cartella non prende il posto del primo canale');
+  // volume unico: le frecce muovono tutti e tre dello stesso passo
+  const dbs = () => [2, 3, 4].map(n => faderToDb(simValue(`/ch/0${n}/mix/fader`)));
+  const before = dbs();
+  const fader = stack.querySelector('.fader');
+  // (giù: uno dei canali può già essere a +10, il massimo)
+  for (let i = 0; i < 5; i++) fader.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  await until(() => dbs().every((d, i) => d < before[i]), 3000, 'volume della cartella');
+  const after = dbs();
+  const deltas = after.map((d, i) => d - before[i]);
+  assert(Math.max(...deltas) - Math.min(...deltas) < 0.6, `le differenze tra i canali non restano uguali: ${deltas}`);
+  // mute di tutta la cartella
+  stack.querySelector('.mute').click();
+  await until(() => [2, 3, 4].every(n => simValue(`/ch/0${n}/mix/on`) === 0), 3000, 'mute della cartella');
+  stack.querySelector('.mute').click();
+  await until(() => [2, 3, 4].every(n => simValue(`/ch/0${n}/mix/on`) === 1), 3000, 'mute tolto');
+  // si apre
+  stack.querySelector('.stack-toggle').click();
+  assert(ch2.classList.contains('stack-shown') && stack.querySelector('.stack-toggle').getAttribute('aria-expanded') === 'true', 'la cartella non si apre');
+  // senza cartella (scelta nel layer) i canali tornano al loro posto
+  stack.querySelector('.stack-toggle').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F2', bubbles: true })); // = tenere premuto
+  const dlg2 = $('dialog.layer-dialog[open]');
+  dlg2.querySelector('.ly-delete').click();
+  assert(!$('.strip-stack') && !ch2.classList.contains('in-stack'), 'eliminando il layer la cartella resta');
+  assert($('.strip[data-id="ch1"]').nextElementSibling === ch2, 'ordine dei canali non ripristinato');
+});
+
+await test('nome della strip: un tocco apre le impostazioni, tenendo premuto o doppio tocco nome e colore; in basso si scorre', async () => {
+  const strip = $('.strip[data-id=ch2]');
+  const sc = strip.querySelector('.scribble');
+  const ev = type => sc.dispatchEvent(new w.MouseEvent(type, { bubbles: true, button: 0, clientX: 5, clientY: 5 }));
+  ev('pointerdown'); await sleep(560); ev('pointerup'); sc.click();
+  assert($('#edit-dialog').open, 'tenendo premuto non si apre nome e colore');
+  assert($('.editor').hidden, 'il clic dopo la pressione lunga apre anche le impostazioni');
+  $('#edit-dialog').close();
+  // scorrendo (il dito si muove) non succede niente
+  ev('pointerdown');
+  sc.dispatchEvent(new w.MouseEvent('pointermove', { bubbles: true, clientX: 40, clientY: 5 }));
+  await sleep(560); ev('pointerup');
+  assert(!$('#edit-dialog').open, 'scorrendo si apre nome e colore');
+  sc.click();
+  await sleep(30);
+  assert(!$('.editor').hidden, 'il tocco non apre le impostazioni');
+  $('.editor .close').click();
+  assert(strip.querySelector('.label').tagName === 'SPAN', "l'etichetta in basso è ancora un pulsante");
+  // doppio tocco (clic veri, con detail): nome e colore, senza aprire le impostazioni
+  const tap = n => sc.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: n }));
+  tap(1); await sleep(80); tap(2); await sleep(350);
+  assert($('#edit-dialog').open && $('.editor').hidden, 'il doppio tocco non apre nome e colore');
+  $('#edit-dialog').close();
+  tap(1); await sleep(350);
+  assert(!$('.editor').hidden && !$('#edit-dialog').open, 'il tocco singolo non apre le impostazioni');
+  $('.editor .close').click();
 });
 
 await test('conferme pericolose: si tiene premuto finché la barra è piena (lasciando prima non succede niente)', async () => {

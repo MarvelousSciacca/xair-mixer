@@ -7,6 +7,7 @@ import { sendAddress } from './params.js';
 import { createStripSections } from './strip-sections.js';
 import { fineFactor, doubleTap, TAP_SLOP_PX } from './controls.js';
 import { srRange, FADER_STEPS_DB, nearestStep } from './a11y.js';
+import { haptic } from './haptics.js';
 
 const FADER_MARKS = [10, 5, 0, -5, -10, -20, -30, -50, -Infinity];
 const METER_FLOOR = -60;
@@ -79,7 +80,7 @@ export function createMeter(index) {
 
 // --- trascinamento generico (fader e pan) --------------------------------------
 
-function draggable(el, { getValue, setValue, axis, length, reset, onGrab = () => {}, onRelease = () => {} }) {
+export function draggable(el, { getValue, setValue, axis, length, reset, onGrab = () => {}, onRelease = () => {} }) {
   let start = null;
   // i movimenti arrivano anche a 120-240 al secondo: si applica solo l'ultimo di ogni fotogramma
   let next = null;
@@ -140,6 +141,43 @@ function draggable(el, { getValue, setValue, axis, length, reset, onGrab = () =>
   });
 }
 
+/**
+ * Tocco e pressione lunga sullo stesso pulsante: un tocco fa onTap, tenendo premuto (senza muovere il dito,
+ * così scorrere la pagina non fa niente) fa onLong con uno scatto aptico; anche il doppio tocco fa onLong.
+ * Per riconoscere il doppio tocco, il tocco singolo col dito o col mouse aspetta un attimo (DOUBLE_MS);
+ * da tastiera (Invio) è immediato. Maiusc+Invio, F2 o il tasto menu = pressione lunga.
+ */
+const DOUBLE_MS = 260;
+export function pressAndHold(el, { onTap, onLong, ms = 500 }) {
+  let timer = 0, start = null, fired = false, pending = 0;
+  const cancel = () => { clearTimeout(timer); timer = 0; start = null; el.classList.remove('pressing'); };
+  el.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    fired = false;
+    start = { x: e.clientX, y: e.clientY };
+    el.classList.add('pressing');
+    timer = setTimeout(() => { fired = true; cancel(); haptic(true); onLong(); }, ms);
+  });
+  el.addEventListener('pointermove', e => {
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancel(); // sta scorrendo
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(type, cancel);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  el.addEventListener('click', e => {
+    if (fired) { fired = false; e.preventDefault(); return; } // il clic che chiude la pressione lunga
+    if (pending) { clearTimeout(pending); pending = 0; haptic(true); onLong(); return; } // doppio tocco
+    if (e.detail === 0) { onTap(e); return; } // tastiera o screen reader: subito
+    pending = setTimeout(() => { pending = 0; onTap(e); }, DOUBLE_MS);
+  });
+  el.addEventListener('dblclick', e => e.preventDefault()); // lo gestisce il clic qui sopra
+  el.addEventListener('keydown', e => {
+    if (e.key === 'F2' || e.key === 'ContextMenu' || (e.key === 'Enter' && e.shiftKey)) {
+      e.preventDefault();
+      onLong();
+    }
+  });
+}
+
 // --- channel strip -----------------------------------------------------------
 
 function panLabel(v) {
@@ -159,6 +197,15 @@ export function applyColor(el, index) {
  * Crea una channel strip. Se la strip ha mandate, el.setSend(n) collega il fader alla mandata n
  * ("sends on fader"); el.setSend(null) lo riporta al fader principale.
  */
+/** Le tacche della scala del fader (+10 … -∞), uguali per tutte le strip. */
+export function faderMarks() {
+  return FADER_MARKS.map(db => {
+    const pos = dbToFader(db);
+    const text = Number.isFinite(db) ? (db > 0 ? `+${db}` : `${db}`) : '-∞';
+    return `<span class="mark${db === 0 ? ' zero' : ''}${[10, 0, -10, -30, -Infinity].includes(db) ? ' major' : ''}" style="--p:${pos}">${text}</span>`;
+  }).join('');
+}
+
 export function createStrip(mixer, strip, { onEdit, onProcess, editable, links = null }) {
   const el = document.createElement('div');
   el.className = `strip strip-${strip.group}`;
@@ -166,14 +213,10 @@ export function createStrip(mixer, strip, { onEdit, onProcess, editable, links =
   // per gli screen reader ogni strip è un gruppo col nome del canale
   el.setAttribute('role', 'group');
 
-  const marks = FADER_MARKS.map(db => {
-    const pos = dbToFader(db);
-    const text = Number.isFinite(db) ? (db > 0 ? `+${db}` : `${db}`) : '-∞';
-    return `<span class="mark${db === 0 ? ' zero' : ''}${[10, 0, -10, -30, -Infinity].includes(db) ? ' major' : ''}" style="--p:${pos}">${text}</span>`;
-  }).join('');
+  const marks = faderMarks();
 
   el.innerHTML = `
-    <button class="scribble" type="button" title="Modifica nome e colore"></button>
+    <button class="scribble" type="button" title="Tocca per le impostazioni del canale; tieni premuto o tocca due volte per nome e colore"></button>
     <div class="proc">${PROC.filter(p => strip[p.key]).map(p =>
       `<button class="proc-btn" type="button" data-tab="${p.tab}" data-addr="${p.addr}" data-name="${p.name}">${p.text}</button>`).join('')}</div>
     ${strip.pan
@@ -194,7 +237,7 @@ export function createStrip(mixer, strip, { onEdit, onProcess, editable, links =
       ${strip.solo ? '<button class="solo" type="button" aria-pressed="false" title="Solo">S</button>' : ''}
       <button class="mute" type="button" aria-pressed="false" title="Mute">M</button>
     </div>
-    <button class="label" type="button" title="Elaborazione del canale">${strip.label}</button>`;
+    <span class="label" aria-hidden="true">${strip.label}</span>`;
 
   const $ = sel => el.querySelector(sel);
   const base = strip.base;
@@ -212,7 +255,8 @@ export function createStrip(mixer, strip, { onEdit, onProcess, editable, links =
   const renderNames = () => {
     const n = channelName();
     el.setAttribute('aria-label', n);
-    scribble.setAttribute('aria-label', `Nome e colore: ${n}`);
+    scribble.setAttribute('aria-label', editable ? `Impostazioni di ${n}` : `Nome e colore: ${n}`);
+    if (editable) scribble.setAttribute('aria-description', 'Tieni premuto per nome e colore');
     nameFor.forEach(f => f(n));
   };
   // nome con l'icona dello strumento davanti (icons.js: dal nome o scelta a mano)
@@ -234,7 +278,9 @@ export function createStrip(mixer, strip, { onEdit, onProcess, editable, links =
   renderScribble();
   mixer.on(`${base}/config/color`, c => applyColor(el, c));
   applyColor(el, 0);
-  scribble.addEventListener('click', () => onEdit(strip));
+  // tocco: impostazioni del canale; tenendo premuto: nome, colore e icona.
+  // In basso resta solo l'etichetta del canale: lì il dito scorre la pagina senza aprire niente.
+  pressAndHold(scribble, { onTap: () => (editable ? onProcess(strip) : onEdit(strip)), onLong: () => onEdit(strip) });
   // Canale che suona dal ritorno USB del computer invece che dall'ingresso: segnalato sulla strip.
   if (strip.source) mixer.on(`${base}/preamp/rtnsw`, usb => el.classList.toggle('usb-source', !!usb));
 
@@ -251,13 +297,6 @@ export function createStrip(mixer, strip, { onEdit, onProcess, editable, links =
     btn.addEventListener('click', () => onProcess(strip, btn.dataset.tab));
   });
   const label = $('.label');
-  if (editable) {
-    label.addEventListener('click', () => onProcess(strip));
-    nameFor.push(n => label.setAttribute('aria-label', `Elaborazione di ${n}`));
-  } else {
-    label.disabled = true;
-    label.setAttribute('aria-hidden', 'true'); // il nome è già quello del gruppo
-  }
 
   // Fader
   const fader = $('.fader');

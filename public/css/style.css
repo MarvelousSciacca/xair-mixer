@@ -1735,3 +1735,15 @@ dialog.welcome { width: min(520px, calc(calc(100vw / var(--vu, 1)) - 32px)); max
     0 0 calc(var(--sig) * 26px) rgba(61, 220, 132, calc(var(--sig) * .55));
 }
 .stage-level { height: 4px; }
+/* Focus: scelta multipla (tieni premuto uno strumento, poi tocca gli altri) */
+.focus-picked { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.focus-view.picking .stage-item:not(.picked) .stage-art { opacity: .55; }
+.stage-item.picked .stage-art { outline: 2px solid var(--ol-ink, var(--text)); outline-offset: 3px; }
+.stage-item.picked .stage-hit::after {
+  content: "✓"; position: absolute; top: calc(var(--art) * -0.15); right: calc(50% - var(--art) / 2 - 8px);
+  width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 12px; font-weight: 700; background: var(--ol-ink, var(--text)); color: var(--ol-on-ink, #000);
+}
+.focus-view.editing .stage-item > :is(.stage-mute, .stage-solo) { display: none; }
+.focus-view.picking .stage-item .stage-hit { -webkit-touch-callout: none; }
+@media (max-width: 600px) { .focus-view.picking .focus-head .btn { padding: 0 10px; } }

@@ -27,7 +27,7 @@ function h(tag, className, text) {
  * tabsEl: la barra delle schede; stripsEl: il contenitore delle strip; stripEls: id -> elemento.
  * onSelect(id) mostra il layer (la gestione delle schede resta in app.js).
  */
-export function createLayers({ mixer, strips, stripEls, stripsEl, tabsEl, links, onSelect }) {
+export function createLayers({ mixer, strips, stripEls, stripsEl, tabsEl, links, onSelect, onChange = () => {} }) {
   const choosable = strips.filter(s => s.group !== 'main'); // il Main LR è sempre visibile a destra
   let layers = storage.get().map(l => ({ ...l, strips: l.strips.filter(id => stripEls.has(id)) }));
   let shown = null;
@@ -85,6 +85,8 @@ export function createLayers({ mixer, strips, stripEls, stripsEl, tabsEl, links,
       <label class="ly-label">Nome<input class="ly-name" maxlength="${MAX_NAME}" autocomplete="off"></label>
       <p class="fb-help">Tocca i canali nell'ordine in cui li vuoi vedere. Tocca di nuovo per toglierlo.</p>
       <div class="ly-groups"></div>
+      <button class="toggle ly-folder" type="button" aria-pressed="true">Cartella nella pagina dei canali</button>
+      <p class="fb-help ly-folder-help">I canali si raccolgono in una sola strip con un volume unico; toccando il nome si apre.</p>
       <div class="dialog-actions">
         <button class="btn ghost ly-delete" type="button">Elimina layer</button>
         <span class="spacer"></span>
@@ -130,18 +132,22 @@ export function createLayers({ mixer, strips, stripEls, stripsEl, tabsEl, links,
     $('.ly-title').textContent = layer ? `Modifica layer` : 'Nuovo layer';
     $('.ly-name').value = layer?.name ?? `Layer ${layers.length + 1}`;
     $('.ly-delete').hidden = !layer;
+    $('.ly-folder').setAttribute('aria-pressed', String(layer?.folder !== false));
     renderPicks();
     dialog.showModal();
   }
   $('.ly-cancel').addEventListener('click', () => dialog.close());
+  $('.ly-folder').addEventListener('click', e => e.currentTarget.setAttribute('aria-pressed', String(e.currentTarget.getAttribute('aria-pressed') !== 'true')));
   $('form').addEventListener('submit', e => {
     e.preventDefault();
     if (!picked.length) return;
     const name = $('.ly-name').value.trim().slice(0, MAX_NAME) || `Layer ${layers.length + 1}`;
-    if (editing) Object.assign(editing, { name, strips: picked });
-    else layers.push(editing = { id: `l${Date.now().toString(36)}`, name, strips: picked });
+    const folder = $('.ly-folder').getAttribute('aria-pressed') === 'true';
+    if (editing) Object.assign(editing, { name, strips: picked, folder });
+    else layers.push(editing = { id: `l${Date.now().toString(36)}`, name, strips: picked, folder });
     storage.set(layers);
     renderTabs();
+    onChange(layers);
     dialog.close();
     onSelect(editing.id);
   });
@@ -149,10 +155,12 @@ export function createLayers({ mixer, strips, stripEls, stripsEl, tabsEl, links,
     layers = layers.filter(l => l !== editing);
     storage.set(layers);
     renderTabs();
+    onChange(layers);
     dialog.close();
     if (shown === editing.id) onSelect(null);
   });
 
   renderTabs();
-  return { show, has: id => layers.some(l => l.id === id), list: () => layers.map(({ id, name }) => ({ id, name })) };
+  onChange(layers);
+  return { edit: id => edit(layers.find(l => l.id === id)), show, has: id => layers.some(l => l.id === id), list: () => layers.map(({ id, name }) => ({ id, name })) };
 }
