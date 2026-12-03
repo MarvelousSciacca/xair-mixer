@@ -364,9 +364,14 @@ body.lost main.mixer { opacity: .45; transition: opacity .3s ease-out; }
 .knob-dial.fine { outline: 2px solid var(--ol-ink); outline-offset: 2px; }
 .mark::after { background: var(--ol-line); }
 
-/* meter: barra in ink-muted su binario line, picco in ink, clip in arancione (l'intarsio) */
-.meter { background: var(--ol-ink-muted); border-radius: 2px; }
-.meter-cover { background: var(--ol-line); border-radius: 0; }
+/* meter: verde come la spia "suona" del Focus, giallo e arancione solo vicino alla saturazione;
+   binario line, picco in ink, clip in arancione (l'intarsio). Le soglie seguono la scala del meter
+   (scala lineare da -60 a 0 dB: verde fino a ~-18, giallo verso -10, arancione verso -3). */
+.meter { --m-ok: #3ddc84; --m-hot: #e8c547; background: linear-gradient(to top, color-mix(in srgb, var(--m-ok) 75%, #000) 0%, var(--m-ok) 70%, var(--m-hot) 84%, var(--ol-signal) 95%); border-radius: 2px; }
+:root[data-theme="light"] .meter { --m-ok: #1f9d55; --m-hot: #c99a06; }
+.meter-cover { background: #232325; border-radius: 0; } /* pieno: col vetro --ol-line è trasparente e il verde ci passerebbe sotto */
+:root[data-theme="light"] .meter-cover { background: #dcdce1; }
+[data-contrast="more"] .meter-cover { background: var(--ol-surface); }
 .meter-peak { border-top-color: var(--ol-ink); opacity: 1; }
 .meter-peak.clip { border-top-color: var(--ol-signal); }
 .mb-peak.clip { color: var(--ol-signal-text); }

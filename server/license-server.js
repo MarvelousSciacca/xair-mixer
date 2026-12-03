@@ -7,8 +7,11 @@
 import { webcrypto as crypto } from 'node:crypto';
 
 export const MAX_DEVICES = 3;
+export const MAX_CHANGES = 3; // dispositivi liberati ogni 30 giorni (contro l'account prestato a rotazione)
+const CHANGES_WINDOW = 30 * 86_400_000;
 const CODE_TTL = 10 * 60_000;
 const MAX_CODE_TRIES = 5;
+const validId = id => /^[0-9a-f-]{16,64}$/.test(id);
 
 const b64url = buf => Buffer.from(buf).toString('base64url');
 
@@ -26,11 +29,15 @@ export async function newKeyPair() {
  */
 export async function createLicenseServer({ privateJwk, sendCode, now = () => Date.now() }) {
   const key = await crypto.subtle.importKey('jwk', privateJwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const { d: _d, key_ops: _o, ...pub } = privateJwk;
+  const verifyKey = await crypto.subtle.importKey('jwk', { ...pub, key_ops: ['verify'] }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
   const licensed = new Set();          // email con licenza
   const codes = new Map();             // email → { code, until, tries }
   const sessions = new Map();          // sessione → email
   const devices = new Map();           // email → Map(id → { id, name, platform, since })
   const revoked = new Set();           // email|dev tolti
+  const changes = new Map();           // email → istanti in cui è stato liberato un dispositivo
+  const trials = new Map();            // dispositivo → inizio della prova
 
   const list = email => [...(devices.get(email)?.values() ?? [])];
   const fail = (status, error, extra = {}) => ({ status, body: { error, ...extra } });
@@ -68,7 +75,7 @@ export async function createLicenseServer({ privateJwk, sendCode, now = () => Da
       if (!email) return fail(401, 'session');
       if (!licensed.has(email)) return fail(403, 'no-license');
       const id = String(device?.id ?? '');
-      if (!/^[0-9a-f-]{16,64}$/.test(id)) return fail(400, 'server');
+      if (!validId(id)) return fail(400, 'server');
       const mine = devices.get(email) ?? new Map();
       if (!mine.has(id) && mine.size >= MAX_DEVICES) return fail(409, 'limit', { devices: list(email) });
       mine.set(id, { id, name: String(device.name ?? '').slice(0, 40), platform: String(device.platform ?? '').slice(0, 10), since: mine.get(id)?.since ?? now() });
@@ -83,16 +90,36 @@ export async function createLicenseServer({ privateJwk, sendCode, now = () => Da
     async '/v1/remove'({ session, deviceId }) {
       const email = sessionEmail(session);
       if (!email) return fail(401, 'session');
-      if (devices.get(email)?.delete(String(deviceId))) revoked.add(`${email}|${deviceId}`);
+      if (!devices.get(email)?.has(String(deviceId))) return ok({ devices: list(email) });
+      const recent = (changes.get(email) ?? []).filter(t => now() - t < CHANGES_WINDOW);
+      if (recent.length >= MAX_CHANGES) return fail(429, 'changes', { retryAt: Math.min(...recent) + CHANGES_WINDOW });
+      devices.get(email).delete(String(deviceId));
+      revoked.add(`${email}|${deviceId}`);
+      changes.set(email, [...recent, now()]);
       return ok({ devices: list(email) });
     },
     async '/v1/check'({ token }) {
+      let payload;
       try {
-        const payload = JSON.parse(Buffer.from(String(token).split('.')[0], 'base64url'));
-        return ok({ valid: licensed.has(payload.email) && devices.get(payload.email)?.has(payload.dev) === true });
+        const [p, sig] = String(token).split('.');
+        payload = JSON.parse(Buffer.from(p, 'base64url'));
+        const ok2 = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, verifyKey, Buffer.from(sig, 'base64url'), Buffer.from(p, 'base64url'));
+        if (!ok2) return fail(400, 'server');
       } catch {
         return fail(400, 'server');
       }
+      const valid = licensed.has(payload.email) && devices.get(payload.email)?.has(payload.dev) === true;
+      // ancora valida: gettone nuovo, che riparte da 45 giorni
+      return ok(valid ? { valid, token: await sign({ v: 1, email: payload.email, dev: payload.dev, iat: now() }) } : { valid });
+    },
+    async '/v1/trial'({ device, start }) {
+      const id = String(device ?? '');
+      if (!validId(id)) return fail(400, 'server');
+      const t = Number(start);
+      const plausible = Number.isFinite(t) && t > now() - 366 * 86_400_000 && t <= now() + 86_400_000;
+      const known = trials.get(id);
+      if (plausible && (!known || t < known)) trials.set(id, t);
+      return ok({ start: trials.get(id) ?? null });
     },
   };
 

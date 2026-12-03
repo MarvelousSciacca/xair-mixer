@@ -6,6 +6,7 @@ import { SPEC } from './params.js';
 import { ROUTING, ROUTING_SOURCES, ROUTING_POS, routingAddress, routingPosAddress, sourceIndex } from './model.js';
 import { applyColor } from './ui.js';
 import { ask, notify } from './dialogs.js';
+import { markInputOptions } from './models.js';
 
 const pad2 = n => String(n).padStart(2, '0');
 
@@ -31,9 +32,9 @@ const PRESETS = {
   inputs: [
     { name: 'Tutto analogico', desc: 'Ogni canale prende il suo ingresso: la configurazione per suonare dal vivo.',
       values: [...range(16, chIn), ['/rtn/aux/preamp/rtnsw', 0, 'i']] },
-    { name: 'Ch 1-16 da USB', desc: 'Ogni canale prende la traccia USB con lo stesso numero: per riascoltare una registrazione.',
+    { name: 'Ch 1-16 da USB', need: 'usb', desc: 'Ogni canale prende la traccia USB con lo stesso numero: per riascoltare una registrazione.',
       values: range(16, chUsb).flat() },
-    { name: 'USB 1-2 all\'Aux', desc: 'Il canale Aux prende le tracce USB 1-2 (musica dal computer).',
+    { name: 'USB 1-2 all\'Aux', need: 'usb', desc: 'Il canale Aux prende le tracce USB 1-2 (musica dal computer).',
       values: [['/rtn/aux/preamp/rtnsw', 1, 'i'], ['/rtn/aux/config/rtnsrc', 0, 'i']] },
   ],
   usb: [
@@ -87,6 +88,7 @@ export function createRouting({ mixer, strips, container }) {
       const b = h('button', 'chip-btn', p.name);
       b.type = 'button';
       b.title = p.desc;
+      if (p.need) b.dataset.need = p.need;
       b.addEventListener('click', () => applyPreset(p));
       bar.append(b);
     }
@@ -117,22 +119,27 @@ export function createRouting({ mixer, strips, container }) {
 
     const sw = `${s.base}/preamp/rtnsw`;
     const analog = s.source === 'ch'
-      ? choice(sc, `${s.base}/config/insrc`, SPEC.insrc(s.headamp - 1), { label: 'Ingresso' })
+      ? markInputOptions(choice(sc, `${s.base}/config/insrc`, SPEC.insrc(s.headamp - 1), { label: 'Ingresso' }))
       : h('div', 'rt-fixed', 'Aux In');
     const usb = choice(sc, `${s.base}/config/rtnsrc`, s.source === 'ch' ? SPEC.rtnsrc(s.headamp - 1) : SPEC.auxRtnsrc, { label: 'Traccia USB' });
+    const swChoice = choice(sc, sw, SPEC.rtnsw, { label: 'Sorgente' });
+    // XR12 e XR16: niente interfaccia USB, il canale prende solo un ingresso (l'Aux sempre Aux In)
+    usb.dataset.need = 'usb';
+    swChoice.dataset.need = 'usb';
+    if (s.source === 'aux') card.dataset.need = 'usb';
     sc.on(sw, v => {
       card.classList.toggle('is-usb', !!v);
       analog.classList.toggle('inactive', !!v);
       usb.classList.toggle('inactive', !v);
     });
-    card.append(name, choice(sc, sw, SPEC.rtnsw, { label: 'Sorgente' }), analog, usb);
+    card.append(name, swChoice, analog, usb);
     inputs.append(card);
   }
 
   // --- uscite -------------------------------------------------------------------------------
   const outputs = h('div', 'rt-outputs');
   const OUT_INFO = {
-    aux: 'Le uscite analogiche Aux 1-6 sul retro del mixer (di solito i monitor).',
+    aux: 'Le uscite analogiche Aux sul retro del mixer (di solito i monitor).',
     usb: 'Le tracce che il computer riceve via USB per registrare.',
     p16: 'Il connettore Ultranet per i monitor personali (es. Behringer P16).',
   };
@@ -140,6 +147,7 @@ export function createRouting({ mixer, strips, container }) {
     const list = h('div', 'rt-out-list');
     for (let n = 1; n <= group.count; n++) {
       const row = h('div', 'rt-out');
+      if (group.id === 'aux') row.dataset.auxOut = String(n); // XR12: 2, XR16: 4, XR18: 6
       row.append(
         h('span', 'rt-out-num', `${group.label} ${n}`),
         choice(sc, routingAddress(group.id, n), sourceSpec, { label: 'Sorgente' }),
@@ -149,6 +157,8 @@ export function createRouting({ mixer, strips, container }) {
     }
     const box = block(group.label, OUT_INFO[group.id], PRESETS[group.id], list);
     box.classList.add('rt-out-block');
+    if (group.id === 'usb') box.dataset.need = 'usb';
+    if (group.id === 'p16') box.dataset.need = 'ultranet';
     outputs.append(box);
   }
 

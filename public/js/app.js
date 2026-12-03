@@ -19,14 +19,20 @@ import { createSetlist } from './setlist.js';
 import { createPin } from './pin.js';
 import { createMidi } from './midi.js';
 import { nativeMidiAccess } from './midi-native.js';
-import { OfflineTransport, SwitchTransport, OFFLINE_IP, LAST_MIX_KEY } from './offline.js';
+import { OfflineTransport, SwitchTransport, OFFLINE_IP, LAST_MIX_KEY, VIRTUAL_MODEL_KEY } from './offline.js';
+import { setModel, modelFor, MODEL_LIST } from './models.js';
 import { captureScene } from './scenes.js';
 import { createSettings } from './settings.js';
 import { Rta } from './rta.js';
 import { FeedbackMonitor } from './feedback.js';
 import { startTour, tourDone } from './tour.js';
+import { startWelcome, welcomeDone } from './welcome.js';
+import { applyGlass } from './glass.js';
+import { startLiquidGlass } from './liquid-glass.js';
+import { startPerfWatch } from './perf.js';
 import { createFeedbackUI } from './feedback-ui.js';
 import { createLayers } from './layers.js';
+import { createFocus } from './focus.js';
 import { startVoiceGuide } from './speech.js';
 import { splashDone } from './splash.js';
 import { compatNotice } from './compat.js';
@@ -37,6 +43,7 @@ import { createAccount } from './account.js';
 import { ask, notify } from './dialogs.js';
 import { initPcLink, loadPcKeys } from './pc-link.js';
 import { startHaptics, haptic } from './haptics.js';
+import { ICONS, iconSvg, guessIcon, iconChoice, setIconChoice } from './icons.js';
 import { createHistoryButtons, createLock, keepScreenAwake } from './stage.js';
 import { announce, applyAppearance } from './a11y.js';
 import { startTranslation, collectStrings, protectText, t, lang } from './i18n.js';
@@ -56,16 +63,22 @@ const storage = {
 startTranslation();
 if (new URLSearchParams(location.search).has('i18n-collect')) window.__i18nCollect = collectStrings;
 applyTheme();
+applyGlass();
 applyAppearance();
 // Nell'app (Android) si parla al mixer in UDP nativo; nel browser tramite il ponte Node.
 const native = Capacitor.isNativePlatform();
+const udpPlugin = native ? registerPlugin('XAirUdp') : null;
 // Licenza: prova di 14 giorni, poi account (fino a 3 dispositivi). Verifica offline: vedi license.js.
+// Identità del dispositivo dal sistema: Portachiavi / ANDROID_ID nelle app, identità del computer
+// dall'app per computer (il ponte risponde solo a chi è sullo stesso computer).
 const platform = native ? Capacitor.getPlatform() : 'web';
-const license = createLicense({ storage, config: LICENSE_CONFIG, platform, lang });
+const hardwareId = native
+  ? () => udpPlugin.deviceKey().then(r => r?.id ?? null)
+  : () => fetch('/device-id', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(d => d?.id ?? null);
+const license = createLicense({ storage, config: LICENSE_CONFIG, platform, lang, hardwareId });
 const licenseReady = license.init();
 const account = createAccount({ license, platform, buyUrl: LICENSE_CONFIG.buyUrl });
 document.body.classList.toggle('native-app', native);
-const udpPlugin = native ? registerPlugin('XAirUdp') : null;
 const realTransport = native ? new UdpTransport(udpPlugin) : new WebSocketTransport();
 // telefono collegato a un computer (pc-link.js): i codici salvati, prima di ricollegarsi all'avvio
 if (native) loadPcKeys(realTransport, storage);
@@ -77,6 +90,8 @@ keepScreenAwake(mixer, udpPlugin);
 startVoiceGuide(udpPlugin);
 startHaptics(udpPlugin);
 const strips = buildStrips();
+// Modello X Air: dal mixer a ogni collegamento (/xinfo); prima di saperlo vale l'XR18 (il più completo)
+setModel('XR18');
 // Prima i parametri del mixer principale, poi quelli di elaborazione.
 const allAddresses = [
   ...strips.flatMap(stripAddresses),
@@ -194,6 +209,10 @@ const layers = createLayers({
   tabsEl: document.querySelector('.topbar .tabs'),
   onSelect: id => showTab(id ? 'layer' : 'input', id),
 });
+// con l'effetto vetro la scelta attiva di schede e selettori è una lente che scivola (e si trascina)
+startLiquidGlass();
+// effetto vetro su un dispositivo che fa fatica: consiglia di spegnerlo (perf.js)
+startPerfWatch();
 createRouting({ mixer, strips, container: document.querySelector('.mixer') });
 meterPage = createMeterPage({ mixer, strips, rta, container: document.querySelector('.mixer') });
 const view = createView({ mixerEl: document.querySelector('.mixer'), stripsEl });
@@ -228,6 +247,7 @@ let wasOnline = false;
 let spokenStatus = 'disconnected';
 mixer.onStatus((status, info) => {
   const virtual = transport.isOffline && status !== 'disconnected';
+  if (info?.model) setModel(info.model);
   if (status === 'online' && !virtual) {
     license.startTrial(); // la prova parte al primo mixer vero
     const s = license.state();
@@ -235,6 +255,11 @@ mixer.onStatus((status, info) => {
     if (s.kind === 'trial' && s.daysLeft <= 3 && storage.get('airdesk.trialNote') !== today) {
       storage.set('airdesk.trialNote', today);
       notify(t('Prova gratuita: {0} giorni rimasti', s.daysLeft));
+    }
+    // troppo tempo senza internet: un avviso al giorno, al collegamento (mai a metà concerto)
+    if (s.kind === 'licensed' && s.renewIn && storage.get('airdesk.renewNote') !== today) {
+      storage.set('airdesk.renewNote', today);
+      notify(t('Collega il dispositivo a internet entro {0} giorni per rinnovare la licenza.', s.renewIn));
     }
   }
   // l'ultimo mix visto sul mixer vero: da lì parte il lavoro senza mixer
@@ -384,6 +409,14 @@ document.getElementById('ip-form').addEventListener('submit', e => {
 });
 ipInput.addEventListener('input', () => ipInput.setCustomValidity(''));
 document.getElementById('offline-btn').addEventListener('click', () => connectTo(OFFLINE_IP));
+// Modello del mixer virtuale: mostra solo le prese che ha quel mixer
+const offlineModel = document.getElementById('offline-model');
+for (const m of MODEL_LIST) offlineModel.add(new Option(m.label, m.id));
+offlineModel.value = modelFor(storage.get(VIRTUAL_MODEL_KEY)).id;
+offlineModel.addEventListener('change', () => {
+  storage.set(VIRTUAL_MODEL_KEY, offlineModel.value);
+  if (transport.isOffline && mixer.status !== 'disconnected') setModel(offlineModel.value);
+});
 // telefono: collegati tramite computer; app per computer: condividi con telefoni
 initMoreMenu();
 const pcLink = initPcLink({
@@ -396,6 +429,7 @@ const pcLink = initPcLink({
 // --- editor nome/colore ---------------------------------------------------------------
 
 const editDialog = document.getElementById('edit-dialog');
+const iconPicker = document.getElementById('icon-picker');
 const editName = document.getElementById('edit-name');
 const swatches = document.getElementById('swatches');
 let editing = null;
@@ -414,12 +448,41 @@ COLORS.forEach((c, i) => {
   swatches.append(b);
 });
 
+// icona: "Automatica" (dal nome, si aggiorna mentre scrivi), "Nessuna" o una delle icone
+function iconButton(choice, svg, label) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'icon-choice';
+  b.dataset.choice = choice;
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.innerHTML = svg;
+  b.addEventListener('click', () => {
+    iconPicker.querySelectorAll('.icon-choice').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    haptic();
+  });
+  return b;
+}
+iconPicker.append(
+  iconButton('auto', '', t('Automatica (dal nome)')),
+  iconButton('none', '<span class="icon-none" aria-hidden="true"></span>', t('Nessuna icona')),
+  ...ICONS.map(([id, label]) => iconButton(id, iconSvg(id), t(label))));
+const autoIcon = () => {
+  const b = iconPicker.querySelector('[data-choice="auto"]');
+  const guess = guessIcon(editName.value || editing?.label);
+  b.innerHTML = `${guess ? iconSvg(guess) : ''}<span class="icon-auto">${t('Auto')}</span>`;
+};
+editName.addEventListener('input', autoIcon);
+
 function openEditor(strip) {
   editing = strip;
+  const choice = iconChoice(strip.id);
+  iconPicker.querySelectorAll('.icon-choice').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.choice === choice)));
   document.getElementById('edit-title').textContent = strip.label;
   editName.value = mixer.get(`${strip.base}/config/name`, '');
   const color = mixer.get(`${strip.base}/config/color`, 0);
   swatches.querySelectorAll('.swatch').forEach(s => s.setAttribute('aria-pressed', String(Number(s.dataset.index) === color)));
+  autoIcon();
   editDialog.showModal();
 }
 
@@ -429,6 +492,8 @@ document.getElementById('edit-form').addEventListener('submit', e => {
   mixer.set(`${editing.base}/config/name`, editName.value.slice(0, 12), 's');
   const selected = swatches.querySelector('[aria-pressed="true"]');
   if (selected) mixer.set(`${editing.base}/config/color`, Number(selected.dataset.index), 'i');
+  const icon = iconPicker.querySelector('[aria-pressed="true"]')?.dataset.choice ?? 'auto';
+  if (icon !== iconChoice(editing.id)) setIconChoice(editing.id, icon);
 });
 
 // --- rilevatore feedback ------------------------------------------------------------
@@ -441,6 +506,10 @@ const pin = createPin(storage);
 const monitorView = createMonitor({ mixer, strips, links, editor, storage, view, viewPanel, pin, musicianQr: pcLink.showMonitorQr,
   onExit: () => { if (musicianOnly) { musicianOnly = false; mixer.disconnect(); account.open(); } } });
 document.getElementById('monitor-btn').addEventListener('click', () => monitorView.enter());
+
+// --- modalità Focus: pianta del palco ----------------------------------------------------------
+const focusView = createFocus({ mixer, strips, links, editor, layers, onLayer: id => showTab('layer', id) });
+document.getElementById('focus-btn').addEventListener('click', () => focusView.enter());
 
 // --- scene, snapshot e impostazioni -------------------------------------------------------------
 
@@ -498,8 +567,15 @@ if (lastIp) licenseReady.then(() => {
 const askConnection = () => {
   if (!lastIp && mixer.status === 'disconnected') document.getElementById('connect-btn').click();
 };
-// al primo avvio prima il tutorial, poi (se serve) la ricerca del mixer; ?ip= (link e prove) lo salta
-splashDone.then(compatNotice).then(() => {
-  if (!tourDone(storage) && !urlIp) startTour({ storage, onClose: askConnection });
+// al primo avvio: lingua, aspetto e licenza, poi il tutorial, poi (se serve) la ricerca del mixer;
+// ?ip= (link e prove) salta tutto
+const tour = () => startTour({ storage, onClose: askConnection });
+splashDone.then(compatNotice).then(async () => {
+  if (urlIp) return askConnection();
+  if (!welcomeDone(storage, tourDone(storage))) {
+    await licenseReady;
+    const licensing = license.state().kind !== 'off';
+    startWelcome({ storage, license: licensing ? license : null, account: licensing ? account : null, onLanguage, onClose: tour });
+  } else if (!tourDone(storage)) tour();
   else askConnection();
 });

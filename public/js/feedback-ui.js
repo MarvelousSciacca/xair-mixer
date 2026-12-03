@@ -2,6 +2,8 @@
 
 import { SENSITIVITY, MODES } from './feedback.js';
 import { announce } from './a11y.js';
+import { showHint } from './hints.js';
+import { feedbackSituation } from './feedback-coach.js';
 
 const PREF_KEY = 'xair.feedback';
 const TOAST_MS = 8000;
@@ -241,6 +243,53 @@ export function createFeedbackUI({ mixer, monitor, editor, storage }) {
       document.querySelector(`.strip[data-id="${o.id}"]`)?.classList.toggle('feedback', hot);
     }
   }, 500);
+
+  // --- promemoria Soundcheck / Concerto ----------------------------------------------------------
+  // Il livello del Main dice se c'è musica: in Soundcheck con la musica il notch taglierebbe le note
+  // lunghe; in Concerto, con feedback a microfoni aperti e niente musica da minuti, serve il Soundcheck.
+  const main = monitor.outputStrip('lr');
+  const coach = { history: [], soundcheckSince: null };
+  const setMode = mode => { monitor.configure({ mode }); save(); };
+  const advise = situation => {
+    if (situation === 'to-show') {
+      showHint({
+        id: 'fb-to-show', again: 10 * 60_000,
+        title: 'State suonando?',
+        text: 'Il rilevatore è in Soundcheck: taglia ogni picco che resta, anche le note lunghe. Con la musica usa Concerto.',
+        actions: [{ label: 'Passa a Concerto', primary: true, run: () => setMode('show') }, { label: 'È ancora soundcheck' }],
+      });
+    } else if (situation === 'soundcheck-long') {
+      showHint({
+        id: 'fb-soundcheck-long', again: 20 * 60_000,
+        title: 'Soundcheck finito?',
+        text: 'Il rilevatore è in Soundcheck da più di 25 minuti. Prima di suonare torna su Concerto.',
+        actions: [{ label: 'Passa a Concerto', primary: true, run: () => setMode('show') }, { label: 'Non ancora' }],
+      });
+    } else if (situation === 'to-soundcheck') {
+      showHint({
+        id: 'fb-to-soundcheck', again: 30 * 60_000,
+        title: 'È il momento del soundcheck?',
+        text: 'C’è feedback a microfoni aperti e niente musica. In Soundcheck il rilevatore lo cerca e lo taglia subito; poi torna su Concerto.',
+        actions: [{ label: 'Passa a Soundcheck', primary: true, run: () => setMode('soundcheck') }, { label: 'No' }],
+      });
+    }
+  };
+  if (main) {
+    setInterval(() => {
+      if (mixer.status !== 'online') return;
+      const s = monitor.settings;
+      coach.history.push(monitor.outputLevel(main));
+      if (coach.history.length > 300) coach.history.shift();
+      coach.soundcheckSince = s.enabled && s.mode === 'soundcheck' ? coach.soundcheckSince ?? Date.now() : null;
+      const situation = feedbackSituation({ ...s, levels: coach.history, soundcheckFor: coach.soundcheckSince ? Date.now() - coach.soundcheckSince : 0 });
+      if (situation) advise(situation);
+    }, 1000);
+    monitor.onChange(e => {
+      if (e.type !== 'alert') return;
+      const situation = feedbackSituation({ ...monitor.settings, levels: coach.history, alert: true });
+      if (situation) advise(situation);
+    });
+  }
 
   renderAll();
 }

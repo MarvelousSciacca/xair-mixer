@@ -1,5 +1,7 @@
 // Server delle licenze di AirDesk (Supabase Edge Function). Stessa API di server/license-server.js,
-// che resta il riferimento usato dalle prove: /v1/code /v1/login /v1/activate /v1/devices /v1/remove /v1/check.
+// che resta il riferimento usato dalle prove: /v1/code /v1/login /v1/activate /v1/devices /v1/remove /v1/check
+// /v1/trial. Contro i furbi: /v1/check rinnova il gettone (dura 45 giorni), /v1/remove limita i cambi di
+// dispositivo (3 ogni 30 giorni), /v1/trial ricorda l'inizio della prova di ogni dispositivo.
 //
 // Segreti (supabase secrets set …, mai nel repository):
 //   LICENSE_PRIVATE_JWK  chiave privata ECDSA P-256 che firma i gettoni (la pubblica è nell'app)
@@ -14,6 +16,9 @@ const CODE_TTL_MIN = 10;
 const MAX_CODE_TRIES = 5;
 const MAX_CODES_PER_HOUR = 5;
 const SESSION_DAYS = 30;
+const MAX_CHANGES = 3;
+const CHANGES_DAYS = 30;
+const validId = (id: string) => /^[0-9a-f-]{16,64}$/.test(id);
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
   auth: { persistSession: false },
@@ -126,7 +131,7 @@ const routes: Record<string, (b: any) => Promise<Response>> = {
     const email = await sessionEmail(session);
     if (!email) return fail(401, 'session');
     const id = String(device?.id ?? '');
-    if (!/^[0-9a-f-]{16,64}$/.test(id)) return fail(400, 'server');
+    if (!validId(id)) return fail(400, 'server');
     const { data: result, error } = await db.rpc('activate_device', {
       p_email: email, p_id: id, p_name: String(device?.name ?? ''), p_platform: String(device?.platform ?? ''), p_max: MAX_DEVICES,
     });
@@ -144,7 +149,13 @@ const routes: Record<string, (b: any) => Promise<Response>> = {
   async '/v1/remove'({ session, deviceId }) {
     const email = await sessionEmail(session);
     if (!email) return fail(401, 'session');
-    await db.from('devices').delete().eq('email', email).eq('id', String(deviceId ?? ''));
+    const { data: result, error } = await db.rpc('remove_device', {
+      p_email: email, p_id: String(deviceId ?? ''), p_max: MAX_CHANGES, p_days: CHANGES_DAYS,
+    });
+    if (error) throw error;
+    if (String(result).startsWith('changes:')) {
+      return fail(429, 'changes', { retryAt: Number(String(result).slice(8)) + CHANGES_DAYS * 86_400_000 });
+    }
     return reply(200, { devices: await deviceList(email) });
   },
 
@@ -155,7 +166,19 @@ const routes: Record<string, (b: any) => Promise<Response>> = {
       db.from('licenses').select('email').eq('email', payload.email).is('revoked_at', null).maybeSingle(),
       db.from('devices').select('id').eq('email', payload.email).eq('id', payload.dev).maybeSingle(),
     ]);
-    return reply(200, { valid: !!lic && !!dev });
+    const valid = !!lic && !!dev;
+    // ancora valida: gettone nuovo, che riparte da 45 giorni
+    return reply(200, valid ? { valid, token: await sign({ v: 1, email: payload.email, dev: payload.dev, iat: Date.now() }) } : { valid });
+  },
+
+  async '/v1/trial'({ device, start }) {
+    const id = String(device ?? '');
+    if (!validId(id)) return fail(400, 'server');
+    const t = Number(start);
+    const plausible = Number.isFinite(t) && t > Date.now() - 366 * 86_400_000 && t <= Date.now() + 86_400_000;
+    const { data, error } = await db.rpc('sync_trial', { p_device: id, p_start: plausible ? new Date(t).toISOString() : null });
+    if (error) throw error;
+    return reply(200, { start: data ? new Date(data as string).getTime() : null });
   },
 };
 

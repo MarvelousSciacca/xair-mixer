@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/strip.css">
   <link rel="stylesheet" href="css/ottava.css">
+  <link rel="stylesheet" href="css/glass.css">
   <link rel="stylesheet" href="css/a11y.css">
   <script src="js/theme-boot.js"></script>
 </head>
@@ -55,6 +56,7 @@
         <button class="btn ghost" id="redo-btn" type="button" disabled aria-label="Ripeti" title="Ripeti (⇧⌘Z / Ctrl+Y)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
       </div>
       <button class="btn ghost" id="view-btn" type="button" title="Vista: cosa mostrare sui canali"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg><span class="btn-text">Vista</span></button>
+      <button class="btn ghost" id="focus-btn" type="button" title="Modalità Focus: pianta del palco con gli strumenti collegati ai canali"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M5 18l1.5-9h11L19 18"/><circle cx="9.5" cy="13" r="1.3"/><circle cx="14.5" cy="13" r="1.3"/><path d="M12 9V5"/></svg><span class="btn-text">Focus</span></button>
       <button class="btn ghost" id="monitor-btn" type="button" title="Modalità monitor in-ear"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg><span class="btn-text">Monitor</span></button>
       <button class="btn ghost" id="scenes-btn" type="button" title="Scene e snapshot"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg><span class="btn-text">Scene</span></button>
       <button class="btn ghost" id="settings-btn" type="button" aria-label="Impostazioni mixer" title="Impostazioni mixer"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
@@ -109,6 +111,7 @@
     </form>
     <div class="offline-row">
       <button class="btn ghost" id="offline-btn" type="button">Lavora senza mixer</button>
+      <select id="offline-model" class="offline-model" aria-label="Modello del mixer" translate="no"></select>
       <span>Prepari mix e scene ora; li invii al mixer quando ti colleghi.</span>
     </div>
     <div class="offline-row" id="pc-row" hidden>
@@ -182,6 +185,8 @@
       <input id="edit-name" maxlength="12" autocomplete="off">
       <label>Colore</label>
       <div class="swatches" id="swatches"></div>
+      <label id="icon-label">Icona</label>
+      <div class="icon-picker" id="icon-picker" role="group" aria-labelledby="icon-label"></div>
       <div class="dialog-actions">
         <button class="btn ghost" type="button" id="edit-cancel">Annulla</button>
         <button class="btn" value="save">Salva</button>

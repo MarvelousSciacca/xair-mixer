@@ -14,7 +14,7 @@
 //    - "Soundcheck": si cerca il feedback a microfoni aperti senza musica. Ogni picco che resta
 //      viene tagliato subito (anche se distorce e ha armoniche) e approfondito finché non sparisce.
 
-import { SPEC, toNorm, fromNorm, paramMap, defaultValue, EQ_TYPES } from './params.js';
+import { SPEC, toNorm, fromNorm, paramMap, defaultValue, EQ_TYPES, GEQ_BANDS, bandHz, geqAddress } from './params.js';
 import { RTA_BINS, binFreq } from './dsp.js';
 import { rtaSource } from './model.js';
 
@@ -359,6 +359,8 @@ export class FeedbackMonitor {
     const base = strip.base;
     const raw = a => this.mixer.get(a, defaultValue(params.get(a)));
     const real = a => fromNorm(params.get(a), raw(a));
+    // EQ grafico (o TrueEQ) attivo: il parametrico è escluso, si abbassa la banda del grafico più vicina
+    if (strip.geq && raw(`${base}/eq/mode`)) return this._geqNotch(alert, strip, params, real);
     const band = i => `${base}/eq/${i + 1}`;
     const isPeq = i => ['PEQ', 'VEQ'].includes(EQ_TYPES[raw(`${band(i)}/type`)]);
 
@@ -382,6 +384,22 @@ export class FeedbackMonitor {
     this.mixer.set(`${band(index)}/g`, toNorm(SPEC.eqG, gain));
     this.mixer.set(`${base}/eq/on`, 1, 'i');
     alert.notch = { band: index + 1, gain, time: Date.now() };
+    this._emit({ type: 'notch', alert });
+    return alert.notch;
+  }
+
+  /**
+   * Notch sull'EQ grafico: la banda di terzo d'ottava più vicina al feedback scende a -6 dB e poi,
+   * se il feedback resta, di 3 dB alla volta fino a -15. Una banda già più bassa viene solo approfondita.
+   */
+  _geqNotch(alert, strip, params, real) {
+    const label = GEQ_BANDS.reduce((best, b) => (octaves(bandHz(b), alert.freq) < octaves(bandHz(best), alert.freq) ? b : best));
+    const address = geqAddress(strip, label);
+    const now = real(address);
+    const gain = now > NOTCH_START_DB ? NOTCH_START_DB : Math.max(NOTCH_MAX_DB, now + NOTCH_STEP_DB);
+    this.mixer.set(address, toNorm(params.get(address), gain));
+    this.mixer.set(`${strip.base}/eq/on`, 1, 'i');
+    alert.notch = { band: label.replace(/^(\d+)k(\d+)$/, '$1.$2k'), gain, time: Date.now(), geq: true };
     this._emit({ type: 'notch', alert });
     return alert.notch;
   }

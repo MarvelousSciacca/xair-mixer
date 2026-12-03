@@ -17,6 +17,7 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.util.Base64;
 import android.os.Build;
+import android.provider.Settings;
 import android.view.HapticFeedbackConstants;
 import android.view.WindowManager;
 
@@ -240,6 +241,23 @@ public class UdpPlugin extends Plugin {
             getBridge().getWebView().performHapticFeedback(kind);
         });
         call.resolve();
+    }
+
+    /**
+     * Identità del dispositivo per la licenza: ANDROID_ID, che resta uguale reinstallando l'app (dipende
+     * da dispositivo, utente e chiave di firma dell'app) e cambia solo col ripristino di fabbrica.
+     * Il JavaScript ne usa solo un'impronta (license.js).
+     */
+    @PluginMethod
+    public void deviceKey(PluginCall call) {
+        String id = Settings.Secure.getString(getContext().getContentResolver(), Settings.Secure.ANDROID_ID);
+        if (id == null || id.isEmpty()) {
+            call.reject("ANDROID_ID non disponibile");
+            return;
+        }
+        JSObject result = new JSObject();
+        result.put("id", id);
+        call.resolve(result);
     }
 
     /** Guida vocale: dice un testo con la voce del sistema (text vuoto: smette di parlare). */

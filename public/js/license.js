@@ -9,14 +9,26 @@
 // La prova parte al primo collegamento a un mixer vero e si conta sul dispositivo. L'orologio non può
 // tornare indietro: si usa sempre il momento più avanti mai visto (spostare la data non allunga la prova).
 //
+// Contro i furbi:
+// - l'identità del dispositivo viene dal sistema (Portachiavi su iPhone, ANDROID_ID, identità del
+//   computer), non dai dati dell'app: copiare i dati su un altro telefono non porta la licenza con sé, e
+//   reinstallare non cambia dispositivo. Il server ricorda quando è partita la prova di ogni dispositivo,
+//   quindi reinstallando la prova non ricomincia. Nel browser (senza identità di sistema) niente prova;
+// - il gettone dura 45 giorni: ogni controllo con la rete lo rinnova, quindi basta che l'app veda internet
+//   una volta al mese. Dal 30° giorno avvisa; scaduto, blocca solo il collegamento, mai a metà concerto;
+// - i cambi di dispositivo sono al massimo 3 ogni 30 giorni (lo decide il server).
+//
 // API del server (JSON, POST): /v1/code {email} · /v1/login {email, code} → {session}
 //   /v1/activate {session, device} → {token, devices} | 403 no-license | 409 limit {devices}
-//   /v1/devices {session} → {devices} · /v1/remove {session, deviceId} → {devices} · /v1/check {token} → {valid}
+//   /v1/devices {session} → {devices} · /v1/remove {session, deviceId} → {devices} | 429 changes {retryAt}
+//   /v1/check {token} → {valid, token} · /v1/trial {device, start} → {start}
 
 export const TRIAL_DAYS = 14;
 export const MAX_DEVICES = 3;
 const DAY = 86_400_000;
 const CHECK_EVERY = 6 * 3_600_000; // controllo silenzioso quando c'è rete
+export const TOKEN_DAYS = 45; // senza nessun controllo online per tanto, il gettone scade
+export const RENEW_WARN_DAYS = 30; // da qui l'app avvisa di collegarsi a internet
 
 const KEYS = {
   device: 'airdesk.deviceId',
@@ -50,12 +62,15 @@ export class LicenseError extends Error {
 
 /**
  * storage: { get, set } (localStorage). config: { enabled, apiBase, publicKeyJwk }.
- * platform: 'ios' | 'android' | 'web'. fetchImpl / now / subtle: sostituibili nelle prove.
+ * platform: 'ios' | 'android' | 'web'. hardwareId(): Promise dell'identità di sistema del dispositivo
+ * (o null se non c'è). fetchImpl / now / subtle: sostituibili nelle prove.
  */
-export function createLicense({ storage, config, platform = 'web', lang = 'it', fetchImpl = globalThis.fetch?.bind(globalThis), now = () => Date.now(), subtle = globalThis.crypto?.subtle }) {
+export function createLicense({ storage, config, platform = 'web', lang = 'it', hardwareId = async () => null, fetchImpl = globalThis.fetch?.bind(globalThis), now = () => Date.now(), subtle = globalThis.crypto?.subtle }) {
   const listeners = new Set();
   let verified = null; // contenuto del gettone valido, o null
   let keyPromise = null;
+  let systemId = null; // identità del dispositivo ricavata dal sistema (impronta esadecimale)
+  let hwPromise = null;
 
   const del = k => storage.set(k, '');
   const read = k => storage.get(k) || null;
@@ -68,7 +83,9 @@ export function createLicense({ storage, config, platform = 'web', lang = 'it', 
     return t;
   }
 
+  /** Identità del dispositivo: dal sistema se c'è, altrimenti un codice casuale salvato (solo browser). */
   function deviceId() {
+    if (systemId) return systemId;
     let id = read(KEYS.device);
     if (!id || !/^[0-9a-f-]{16,64}$/.test(id)) {
       const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
@@ -77,6 +94,20 @@ export function createLicense({ storage, config, platform = 'web', lang = 'it', 
     }
     return id;
   }
+
+  /** Legge (una volta) l'identità di sistema e ne fa un'impronta: non esce mai così com'è. */
+  function loadHardware() {
+    hwPromise ??= (async () => {
+      let raw = null;
+      try { raw = await hardwareId(); } catch { /* plugin assente (app vecchia) o browser */ }
+      if (!raw || !subtle) return;
+      const digest = await subtle.digest('SHA-256', new TextEncoder().encode(`airdesk-device|${raw}`));
+      systemId = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    })();
+    return hwPromise;
+  }
+  /** La prova si dà solo a chi ha un'identità di sistema: nel browser basterebbe cancellare i dati. */
+  const trialAllowed = () => !!systemId || platform !== 'web';
 
   // --- verifica del gettone, senza rete --------------------------------------------------
   function publicKey() {
@@ -107,28 +138,57 @@ export function createLicense({ storage, config, platform = 'web', lang = 'it', 
     return Math.max(0, TRIAL_DAYS - Math.floor((clock() - start) / DAY));
   }
 
+  /** Giorni da quando il gettone è stato rilasciato o rinnovato. */
+  const tokenAge = () => (verified ? (clock() - Number(verified.iat || 0)) / DAY : Infinity);
+
   /**
-   * { kind: 'off' | 'licensed' | 'trial' | 'trial-unstarted' | 'expired', email, daysLeft }
+   * { kind: 'off' | 'licensed' | 'renew' | 'trial' | 'trial-unstarted' | 'expired', email, daysLeft, renewIn, noTrial }
    * 'off': licenze non ancora attive in questa versione (tutto libero).
+   * 'renew': licenza valida ma da rinnovare (troppo tempo senza internet). renewIn: giorni per rinnovare,
+   * presente quando la scadenza si avvicina. noTrial: qui la prova non c'è (browser).
    */
   function state() {
     if (!config.enabled) return { kind: 'off' };
-    if (verified) return { kind: 'licensed', email: verified.email };
+    if (verified) {
+      const age = tokenAge();
+      if (age >= TOKEN_DAYS) return { kind: 'renew', email: verified.email };
+      return { kind: 'licensed', email: verified.email, renewIn: age >= RENEW_WARN_DAYS ? Math.max(1, Math.ceil(TOKEN_DAYS - age)) : null };
+    }
+    const email = read(KEYS.email);
+    if (!trialAllowed()) return { kind: 'expired', email, noTrial: true };
     const started = !!Number(read(KEYS.trial));
     const daysLeft = trialLeft();
-    if (!started) return { kind: 'trial-unstarted', daysLeft, email: read(KEYS.email) };
-    return daysLeft > 0 ? { kind: 'trial', daysLeft, email: read(KEYS.email) } : { kind: 'expired', email: read(KEYS.email) };
+    if (!started) return { kind: 'trial-unstarted', daysLeft, email };
+    return daysLeft > 0 ? { kind: 'trial', daysLeft, email } : { kind: 'expired', email };
   }
   const emit = () => listeners.forEach(cb => cb(state()));
 
   /** Si può comandare un mixer vero da questo dispositivo? */
-  const canControl = () => state().kind !== 'expired';
+  const canControl = () => !['expired', 'renew'].includes(state().kind);
 
   /** Primo collegamento a un mixer vero: parte la prova (una volta sola). */
   function startTrial() {
-    if (!config.enabled || verified || Number(read(KEYS.trial))) return;
+    if (!config.enabled || verified || !trialAllowed() || Number(read(KEYS.trial))) return;
     storage.set(KEYS.trial, String(clock()));
     emit();
+    syncTrial();
+  }
+
+  /**
+   * Con la rete: il server ricorda l'inizio della prova di questo dispositivo. Vale il più vecchio tra
+   * quello del server e quello salvato qui, così reinstallare l'app non fa ripartire la prova.
+   */
+  async function syncTrial() {
+    if (!config.enabled || !systemId) return;
+    const local = Number(read(KEYS.trial)) || null;
+    try {
+      const { start } = await call('/v1/trial', { device: deviceId(), start: local });
+      const remote = Number(start) || null;
+      if (remote && (!local || remote < local)) {
+        storage.set(KEYS.trial, String(remote));
+        emit();
+      }
+    } catch { /* niente rete: riprova al prossimo avvio */ }
   }
 
   // --- server ----------------------------------------------------------------------------
@@ -206,26 +266,37 @@ export function createLicense({ storage, config, platform = 'web', lang = 'it', 
     forget();
   }
 
-  /** Controllo silenzioso: se il dispositivo è stato tolto da un altro, la licenza qui decade. */
+  /**
+   * Controllo silenzioso: se il dispositivo è stato tolto da un altro, la licenza qui decade; se è ancora
+   * valida il server manda un gettone nuovo, che riparte da 45 giorni.
+   */
   async function check({ force = false } = {}) {
     const token = read(KEYS.token);
     if (!config.enabled || !token) return;
     const last = Number(read(KEYS.lastCheck)) || 0;
-    if (!force && clock() - last < CHECK_EVERY) return;
+    if (!force && clock() - last < CHECK_EVERY && tokenAge() < RENEW_WARN_DAYS) return;
     try {
-      const { valid } = await call('/v1/check', { token });
+      const res = await call('/v1/check', { token });
       storage.set(KEYS.lastCheck, String(clock()));
-      if (valid === false) forget();
+      if (res.valid === false) return forget();
+      const fresh = res.token ? await verifyToken(res.token) : null;
+      if (fresh) {
+        storage.set(KEYS.token, res.token);
+        verified = fresh;
+        emit();
+      }
     } catch { /* niente rete: si resta come si è */ }
   }
 
-  /** All'avvio: verifica il gettone salvato (offline) e, se c'è rete, controlla in silenzio. */
+  /** All'avvio: identità del dispositivo, gettone salvato (offline) e, se c'è rete, i controlli in silenzio. */
   async function init() {
     if (!config.enabled) return state();
     clock();
+    await loadHardware();
     verified = await verifyToken(read(KEYS.token));
     emit();
     check();
+    syncTrial();
     return state();
   }
 

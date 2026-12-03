@@ -1,5 +1,6 @@
 // Componenti dell'interfaccia: channel strip, fader, pan e meter.
 
+import { iconFor, iconSvg, onIcons } from './icons.js';
 import { ZERO_DB, faderToDb, dbToFader, formatDb } from './mixer.js';
 import { COLORS, soloAddress } from './model.js';
 import { sendAddress } from './params.js';
@@ -214,11 +215,23 @@ export function createStrip(mixer, strip, { onEdit, onProcess, editable, links =
     scribble.setAttribute('aria-label', `Nome e colore: ${n}`);
     nameFor.forEach(f => f(n));
   };
-  mixer.on(`${base}/config/name`, name => {
-    scribble.textContent = name || strip.label;
+  // nome con l'icona dello strumento davanti (icons.js: dal nome o scelta a mano)
+  const renderScribble = () => {
+    const name = mixer.get(`${base}/config/name`) || strip.label;
+    const icon = iconFor(strip.id, name);
+    scribble.innerHTML = icon ? iconSvg(icon) : '';
+    const text = document.createElement('span');
+    text.className = 'scribble-name';
+    text.textContent = name;
+    scribble.append(text);
+    scribble.classList.toggle('has-icon', !!icon);
+  };
+  mixer.on(`${base}/config/name`, () => {
+    renderScribble();
     renderNames();
   });
-  scribble.textContent = strip.label;
+  onIcons(renderScribble);
+  renderScribble();
   mixer.on(`${base}/config/color`, c => applyColor(el, c));
   applyColor(el, 0);
   scribble.addEventListener('click', () => onEdit(strip));

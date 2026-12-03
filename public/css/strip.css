@@ -325,7 +325,7 @@ body[data-tab="meters"] .strips { display: none; }
 .more-item.alert span::after { content: " ●"; color: var(--ol-signal-text, var(--accent)); }
 @media (max-width: 520px), (max-height: 520px) {
   .more-btn { display: inline-flex; }
-  #view-btn, #monitor-btn, #scenes-btn, #settings-btn, #fb-btn { display: none; }
+  #view-btn, #focus-btn, #monitor-btn, #scenes-btn, #settings-btn, #fb-btn { display: none; }
   /* tasti della barra a misura di dito */
   .topbar:not(.monitor-head) .topbar-actions .btn { height: 44px; min-width: 44px; justify-content: center; }
   .topbar:not(.monitor-head) .tab { min-height: 40px; }

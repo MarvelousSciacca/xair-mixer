@@ -13,3 +13,7 @@ try {
   const c = localStorage.getItem('xair.contrast') || 'auto';
   document.documentElement.dataset.contrast = c === 'more' || (c === 'auto' && matchMedia('(prefers-contrast: more)').matches) ? 'more' : 'normal';
 } catch { /* non disponibile */ }
+// Effetto vetro (vedi js/glass.js)
+try {
+  document.documentElement.dataset.glass = localStorage.getItem('airdesk.glass') === 'on' && !matchMedia('(prefers-reduced-transparency: reduce)').matches ? 'on' : 'off';
+} catch { /* non disponibile */ }

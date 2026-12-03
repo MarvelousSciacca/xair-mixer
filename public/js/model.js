@@ -26,6 +26,7 @@ export const COLORS = [
  * Proprietà di una strip: sends = numero di mandate (1-6 bus, 7-10 effetti), groups = DCA/mute group,
  * lrAssign = assegnabile al Main LR, insert = insert FX, fx = slot effetto collegato,
  * source = sorgente selezionabile (analogica o ritorno USB), automix = canale assegnabile all'automix,
+ * geq = EQ grafico a 31 bande in alternativa al parametrico (bus e Main LR),
  * linkMeter = meter del canale/bus pari, mostrato quando la coppia è in link stereo.
  */
 export function buildStrips() {
@@ -51,7 +52,7 @@ export function buildStrips() {
   }
   for (let i = 1; i <= 6; i++) {
     add({ id: `bus${i}`, group: 'bus', base: `/bus/${i}`, label: `Bus ${i}`, solo: 21 + i, meters: [25 + i], pan: true,
-      dyn: true, eqBands: 6, groups: true, linkMeter: i % 2 ? 26 + i : undefined });
+      dyn: true, eqBands: 6, geq: true, groups: true, linkMeter: i % 2 ? 26 + i : undefined });
   }
   for (let i = 1; i <= 4; i++) {
     add({ id: `fxsend${i}`, group: 'bus', base: `/fxsend/${i}`, label: `FX Send ${i}`, solo: 27 + i, meters: [31 + i], pan: false,
@@ -62,7 +63,7 @@ export function buildStrips() {
       fader: `/dca/${i}/fader`, on: `/dca/${i}/on` });
   }
   add({ id: 'lr', group: 'main', base: '/lr', label: 'Main LR', solo: null, meters: [36, 37], pan: true,
-    dyn: true, eqBands: 6 });
+    dyn: true, eqBands: 6, geq: true });
   return strips;
 }
 

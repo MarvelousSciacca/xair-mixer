@@ -10,6 +10,8 @@
 // X32/X Air; i range non verificati sono mostrati in percentuale (pct). L'interfaccia usa comunque il
 // numero e il tipo (intero/decimale) di parametri dichiarati dal mixer.
 
+import { GEQ_BANDS } from './params.js';
+
 const pad2 = n => String(n).padStart(2, '0');
 
 const lin = (label, min, max, unit, def) => ({ kind: 'lin', label, min, max, unit, def });
@@ -38,8 +40,6 @@ const FACTORS = ['1/4', '1/3', '3/8', '1/2', '2/3', '3/4', '1', '1/4X', '1/3X', 
 const DLY_FACTORS = ['1/4', '3/8', '1/2', '2/3', '1', '4/3', '3/2', '2', '3'];
 const time = lin('Tempo', 1, 3000, 'ms', 300); // lineare: verificato sul Modulation Delay
 const delayFeed = pct('Feedback', 30);
-const GEQ_BANDS = ['20', '25', '31.5', '40', '50', '63', '80', '100', '125', '160', '200', '250', '315', '400', '500', '630', '800',
-  '1k', '1k25', '1k6', '2k', '2k5', '3k15', '4k', '5k', '6k3', '8k', '10k', '12k5', '16k', '20k'];
 const geqBands = suffix => GEQ_BANDS.map(f => db(`${f}${suffix}`, -15, 15));
 const dual = (fn) => [...fn('A'), ...fn('B')];
 

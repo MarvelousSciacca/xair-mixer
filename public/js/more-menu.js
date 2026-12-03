@@ -4,6 +4,7 @@
 // Sui telefoni la barra delle sezioni scorre: una sfumatura a destra dice che ce ne sono altre.
 
 const ITEMS = [
+  ['focus-btn', 'Focus: pianta del palco'],
   ['monitor-btn', 'Monitor in-ear'],
   ['scenes-btn', 'Scene e snapshot'],
   ['fb-btn', 'Rilevatore feedback'],

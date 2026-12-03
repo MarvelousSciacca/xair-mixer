@@ -1,0 +1,156 @@
+/* Effetto vetro (Impostazioni → Aspetto → Effetto vetro, vedi js/glass.js).
+   Le superfici Ottava Lab diventano semitrasparenti sopra uno sfondo con luci morbide; barra, canale
+   Main, finestre, menu e avvisi sfocano quello che c'è dietro. Le strip non sfocano (i meter si
+   ridisegnano di continuo: la sfocatura lì costerebbe troppo), sono solo velate.
+   Caricato dopo ottava.css e prima di a11y.css; con il contrasto alto o "Riduci trasparenza" non vale. */
+
+:root[data-glass="on"]:not([data-contrast="more"]) {
+  --glass-blur: blur(26px) saturate(165%);
+  --ol-surface: rgba(0, 0, 0, .34);
+  --ol-surface-alt: rgba(255, 255, 255, .065);
+  --ol-surface-raised: rgba(28, 28, 32, .58);
+  --ol-line: rgba(255, 255, 255, .13);
+  --glass-edge: rgba(255, 255, 255, .16);
+  --glass-solid: rgba(24, 24, 28, .86);   /* testi sopra i fader: quasi pieno, si legge sempre */
+  --tip-bg: var(--glass-solid);
+  --overlay: rgba(0, 0, 0, .32);
+  --glass-scene:
+    radial-gradient(42vmax 42vmax at 8% 0%, rgba(255, 90, 31, .42), transparent 70%),
+    radial-gradient(48vmax 40vmax at 100% 12%, rgba(88, 108, 255, .36), transparent 70%),
+    radial-gradient(55vmax 45vmax at 55% 110%, rgba(32, 196, 176, .26), transparent 70%),
+    #060608;
+}
+:root[data-glass="on"][data-theme="light"]:not([data-contrast="more"]) {
+  --ol-surface: rgba(255, 255, 255, .42);
+  --ol-surface-alt: rgba(255, 255, 255, .5);
+  --ol-surface-raised: rgba(255, 255, 255, .62);
+  --ol-line: rgba(0, 0, 0, .1);
+  --glass-edge: rgba(255, 255, 255, .8);
+  --glass-solid: rgba(255, 255, 255, .9);
+  --overlay: rgba(20, 20, 30, .18);
+  --glass-scene:
+    radial-gradient(42vmax 42vmax at 8% 0%, rgba(255, 90, 31, .20), transparent 70%),
+    radial-gradient(48vmax 40vmax at 100% 12%, rgba(88, 108, 255, .18), transparent 70%),
+    radial-gradient(55vmax 45vmax at 55% 110%, rgba(32, 196, 176, .16), transparent 70%),
+    #eceef3;
+}
+
+:root[data-glass="on"]:not([data-contrast="more"]) { background: var(--glass-scene); background-color: #060608; }
+:root[data-glass="on"][data-theme="light"]:not([data-contrast="more"]) { background-color: #eceef3; }
+:root[data-glass="on"]:not([data-contrast="more"]) body { background: transparent; }
+
+/* superfici sfocate */
+:root[data-glass="on"]:not([data-contrast="more"]) :is(.topbar, .main-strip, dialog:not(.tour), .editor-panel, .preset-menu, .tour-card, .toast, .notice, .lock-pill, .lost-banner, .hint-card) {
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+/* un filo di luce sul bordo alto, come una lastra */
+:root[data-glass="on"]:not([data-contrast="more"]) :is(dialog:not(.tour), .editor-panel, .tour-card, .preset-menu, .toast, .hint-card) {
+  border-color: var(--ol-line);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 24px 60px rgba(0, 0, 0, .35);
+}
+:root[data-glass="on"]:not([data-contrast="more"]) .topbar { box-shadow: inset 0 -1px 0 var(--ol-line); border-bottom-color: transparent; }
+/* finestre e menu un po' più pieni: ci si leggono testi lunghi */
+:root[data-glass="on"]:not([data-contrast="more"]) :is(dialog:not(.tour), .editor-panel, .preset-menu, .toast, .hint-card) {
+  background-color: color-mix(in srgb, var(--glass-solid) 92%, transparent);
+}
+/* dietro le finestre la pagina si sfoca di più: si legge solo la finestra */
+:root[data-glass="on"]:not([data-contrast="more"]) dialog:not(.tour)::backdrop {
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+
+/* senza sfocatura nel browser: superfici quasi piene, per leggere bene */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-glass="on"]:not([data-contrast="more"]) :is(.topbar, .main-strip, dialog:not(.tour), .editor-panel, .preset-menu, .tour-card, .toast, .notice) {
+    background-color: var(--glass-solid);
+  }
+}
+
+/* --- schede e selettori: la lente di vetro (js/liquid-glass.js) ------------------------------------------- */
+.tab-lens { display: none; }
+:root[data-glass="on"]:not([data-contrast="more"]) .has-lens { position: relative; isolation: isolate; }
+:root[data-glass="on"]:not([data-contrast="more"]) .has-lens > button:is([aria-selected="true"], [aria-pressed="true"]) {
+  background: transparent;
+  color: var(--ol-ink);
+  box-shadow: none;
+  touch-action: none;
+}
+/* la scritta sotto la lente la mostra la lente, ingrandita (js/liquid-glass.js) */
+:root[data-glass="on"]:not([data-contrast="more"]) .has-lens > button.under-lens { color: transparent; }
+:root[data-glass="on"]:not([data-contrast="more"]) .tab-lens:not([hidden]) {
+  --lift: 0;
+  --prism: 0;
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  transform-origin: center;
+  will-change: transform;
+  /* la lastra: un velo chiaro, i bordi che prendono luce, un'ombra morbida che cresce sollevandola */
+  background:
+    radial-gradient(120% 90% at 30% 0%, rgba(255, 255, 255, calc(.22 + var(--lift) * .12)), transparent 60%),
+    rgba(60, 60, 68, calc(.55 - var(--lift) * .1));
+  /* la scritta vera sotto la lente si sfoca fino a sparire: si legge solo quella ingrandita */
+  -webkit-backdrop-filter: blur(9px) saturate(180%) brightness(1.1);
+  backdrop-filter: blur(9px) saturate(180%) brightness(1.1);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, .55),
+    inset 0 -1px 1px rgba(255, 255, 255, .18),
+    inset 1px 0 1px rgba(255, 255, 255, .12),
+    inset -1px 0 1px rgba(255, 255, 255, .12),
+    inset 0 0 0 .5px rgba(255, 255, 255, .25),
+    0 calc(2px + var(--lift) * 8px) calc(8px + var(--lift) * 18px) rgba(0, 0, 0, calc(.25 + var(--lift) * .15));
+}
+:root[data-glass="on"][data-theme="light"]:not([data-contrast="more"]) .tab-lens:not([hidden]) {
+  background:
+    radial-gradient(120% 90% at 30% 0%, rgba(255, 255, 255, .9), transparent 65%),
+    rgba(255, 255, 255, calc(.72 + var(--lift) * .08));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, .95),
+    inset 0 -1px 1px rgba(0, 0, 0, .06),
+    inset 0 0 0 .5px rgba(0, 0, 0, .08),
+    0 calc(2px + var(--lift) * 8px) calc(8px + var(--lift) * 18px) rgba(0, 0, 0, calc(.12 + var(--lift) * .1));
+}
+.tab-lens-ghosts { position: absolute; left: 0; top: 0; }
+.tab-ghost {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  color: var(--ol-ink-muted);
+}
+.tab-ghost.sel { color: var(--ol-ink); }
+
+/* prisma: un bordo arcobaleno che si accende quando la lente corre o si solleva */
+:root[data-glass="on"]:not([data-contrast="more"]) .tab-lens:not([hidden])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(100deg, #ff3b6b, #ff9f1c, #ffe14d, #3ddc84, #2ec5ff, #7a5cff, #ff3b6b);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: calc(var(--prism) * .9);
+  filter: blur(.4px) saturate(140%);
+  pointer-events: none;
+}
+/* e un riflesso iridescente che attraversa la lastra */
+:root[data-glass="on"]:not([data-contrast="more"]) .tab-lens:not([hidden])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(110deg, transparent 20%, rgba(255, 70, 140, .22) 38%, rgba(255, 220, 80, .2) 48%, rgba(60, 220, 255, .22) 58%, transparent 76%);
+  mix-blend-mode: screen;
+  opacity: calc(var(--prism) * .8);
+  z-index: 1;
+  pointer-events: none;
+}

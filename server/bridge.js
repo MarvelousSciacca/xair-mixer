@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { encode, decode } from './osc.js';
 import { startRelay, validKey, RELAY_PORT } from './relay.js';
+import { machineId } from './machine-id.js';
 
 export const MIXER_PORT = 10024;
 const MAX_WS_PAYLOAD = 64 * 1024; // un messaggio OSC del mixer è di poche centinaia di byte
@@ -88,6 +89,13 @@ async function serveStatic(req, res) {
   }
   if (rel.includes('\0')) {
     res.writeHead(400, SECURITY_HEADERS).end();
+    return;
+  }
+  // identità del computer per la licenza (license.js): solo a chi è su questo stesso computer
+  if (rel === '/device-id') {
+    const id = isLoopback(req.socket.remoteAddress) ? await machineId() : null;
+    res.writeHead(id ? 200 : 404, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(id ? JSON.stringify({ id }) : '{}');
     return;
   }
   if (rel.endsWith('/')) rel += 'index.html';

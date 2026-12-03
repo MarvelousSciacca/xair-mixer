@@ -1,12 +1,14 @@
 // Impostazioni del mixer: informazioni, solo, opzioni del link stereo, patch delle uscite,
 // rilettura dei parametri e inizializzazione (con backup automatico prima).
 
+import { iconsShown, setIconsShown } from './icons.js';
 import { SETTINGS, SNAPSHOTS, INIT_COMMAND } from './model.js';
 import { Scope, knob, toggle, choice } from './controls.js';
 import { ZERO_DB } from './mixer.js';
 import { ask, notify } from './dialogs.js';
 import { captureScene, downloadScene } from './scenes.js';
 import { THEMES, setTheme, currentTheme } from './theme.js';
+import { GLASS, currentGlass, setGlass } from './glass.js';
 import { aboutSection } from './about.js';
 import { HAPTICS, hapticsAvailable, hapticsSetting, setHaptics } from './haptics.js';
 import { VOICE_GUIDE, voiceGuideSetting, setVoiceGuide, voiceGuideAvailable } from './speech.js';
@@ -30,6 +32,29 @@ function section(title, ...children) {
   row.append(...children);
   sec.append(row);
   return sec;
+}
+
+/** Scelta tra poche opzioni di aspetto (salvata sul dispositivo): [id, etichetta][], valore attuale, applica. */
+export function segmented(title, options, current, apply) {
+  const wrap = h('div', 'choice');
+  wrap.append(h('div', 'choice-label', title));
+  const box = h('div', 'segmented');
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', title);
+  const buttons = options.map(([id, label]) => {
+    const b = h('button', null, label);
+    b.type = 'button';
+    b.dataset.value = id;
+    b.addEventListener('click', () => {
+      apply(id);
+      buttons.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    });
+    b.setAttribute('aria-pressed', String(current === id));
+    box.append(b);
+    return b;
+  });
+  wrap.append(box);
+  return wrap;
 }
 
 export function createSettings({ account = null, mixer, addresses, onReload, onTour, pin, midi, onLanguage }) {
@@ -155,29 +180,12 @@ export function createSettings({ account = null, mixer, addresses, onReload, onT
   init.addEventListener('click', initialize);
 
   // Aspetto: tema, dimensione e contrasto (salvati su questo dispositivo, non sul mixer)
-  const segmented = (title, options, current, apply) => {
-    const wrap = h('div', 'choice');
-    wrap.append(h('div', 'choice-label', title));
-    const box = h('div', 'segmented');
-    box.setAttribute('role', 'group');
-    box.setAttribute('aria-label', title);
-    const buttons = options.map(([id, label]) => {
-      const b = h('button', null, label);
-      b.type = 'button';
-      b.addEventListener('click', () => {
-        apply(id);
-        buttons.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-      });
-      b.setAttribute('aria-pressed', String(current === id));
-      box.append(b);
-      return b;
-    });
-    wrap.append(box);
-    return wrap;
-  };
   const langBox = segmented('Lingua', LANGS, lang, id => { if (id !== lang) setLang(id, onLanguage); });
   langBox.querySelector('.segmented').setAttribute('translate', 'no'); // i nomi delle lingue restano nella loro lingua
   const themeBox = segmented('Tema', THEMES, currentTheme(), setTheme);
+  const glassBox = segmented('Effetto vetro', GLASS, currentGlass(), setGlass);
+  const glassNote = h('p', 'fx-note', 'Barre e finestre trasparenti e sfocate. Sui dispositivi meno potenti può rallentare i fader: in quel caso spegnilo.');
+  const iconsBox = segmented('Icone dei canali', [['on', 'Attive'], ['off', 'Spente']], iconsShown() ? 'on' : 'off', v => setIconsShown(v === 'on'));
   const sizeBox = segmented('Dimensione', UI_SIZES, currentUiSize(), setUiSize);
   const contrastBox = segmented('Contrasto', CONTRASTS, currentContrast(), setContrast);
   const hapticBox = hapticsAvailable() ? segmented('Vibrazione', HAPTICS, hapticsSetting(), setHaptics) : null;
@@ -188,7 +196,7 @@ export function createSettings({ account = null, mixer, addresses, onReload, onT
 
   body.append(
     ...(account ? [section('Account e licenza', account.summary())] : []),
-    section('Aspetto', ...[langBox, themeBox, sizeBox, contrastBox, hapticBox, hapticNote, voiceBox, voiceNote, a11yNote].filter(Boolean)),
+    section('Aspetto', ...[langBox, themeBox, glassBox, glassNote, iconsBox, sizeBox, contrastBox, hapticBox, hapticNote, voiceBox, voiceNote, a11yNote].filter(Boolean)),
     section('Mixer', info),
     section('Solo / cuffie',
       knob(sc, SETTINGS.soloLevel, { kind: 'fader', label: 'Livello solo', def: ZERO_DB }, { reset: ZERO_DB }),
@@ -213,9 +221,9 @@ export function createSettings({ account = null, mixer, addresses, onReload, onT
       message: (free
         ? t('Tutte le impostazioni del mix tornano ai valori di fabbrica. Prima verrà scaricata una scena di backup su file e salvato il mix attuale nello snapshot {0}. Gli snapshot salvati restano.', pad2(free))
         : t('Tutte le impostazioni del mix tornano ai valori di fabbrica. Prima verrà scaricata una scena di backup su file. Gli snapshot salvati restano.'))
-        + ' ' + t('Abbassa il volume dell\'impianto. Scrivi {0} per confermare.', t('INIZIALIZZA')),
-      requireText: t('INIZIALIZZA'),
-      confirmText: 'Inizializza',
+        + ' ' + t('Abbassa il volume dell\'impianto. Per confermare tieni premuto il pulsante finché la barra non è piena.'),
+      hold: true,
+      confirmText: 'Tieni premuto per inizializzare',
       danger: true,
     });
     if (!ok) return;

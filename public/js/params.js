@@ -11,6 +11,9 @@ export const RATIOS = ['1.1', '1.3', '1.5', '2.0', '2.5', '3.0', '4.0', '5.0', '
 export const FILTER_TYPES = ['LC6', 'LC12', 'HC6', 'HC12', '1.0', '2.0', '3.0', '5.0', '10.0'];
 export const GATE_MODES = ['EXP2', 'EXP3', 'EXP4', 'GATE', 'DUCK'];
 export const SEND_TAPS = ['IN', 'PRE EQ', 'POST EQ', 'PRE', 'POST', 'GRP'];
+/** Le 31 bande degli EQ grafici (nomi come nel mixer: '1k25' = 1250 Hz). */
+export const GEQ_BANDS = ['20', '25', '31.5', '40', '50', '63', '80', '100', '125', '160', '200', '250', '315', '400', '500', '630', '800',
+  '1k', '1k25', '1k6', '2k', '2k5', '3k15', '4k', '5k', '6k3', '8k', '10k', '12k5', '16k', '20k'];
 
 const lin = (label, min, max, unit, def, extra = {}) => ({ kind: 'lin', label, min, max, unit, def, ...extra });
 const log = (label, min, max, unit, def, extra = {}) => ({ kind: 'log', label, min, max, unit, def, ...extra });
@@ -73,6 +76,11 @@ export const SPEC = {
   eqF: def => log('Freq', 20, 20000, 'Hz', def),
   eqG: lin('Gain', -15, 15, 'dB', 0, { bipolar: true }),
   eqQ: log('Q', 10, 0.3, '', 2),
+  // Bus e Main LR: l'EQ può essere parametrico (6 bande) o grafico a 31 bande (GEQ, o TrueEQ che
+  // compensa l'interazione tra bande vicine). /eq/mode esiste sul mixer (letto su XR18V2);
+  // ordine dei modi e indirizzi /geq/<banda> da confermare con la Diagnostica 8.
+  eqMode: enm('Tipo di EQ', ['Parametrico', 'Grafico', 'TrueEQ'], 0),
+  geq: band => lin(band, -15, 15, 'dB', 0, { bipolar: true }),
 
   // Mandate: il livello usa la stessa legge del fader (0..1 -> -∞..+10 dB).
   send: { kind: 'fader', label: 'Livello', def: 0 },
@@ -190,6 +198,10 @@ export function stripParams(strip) {
   if (strip.dyn) for (const [k, spec] of Object.entries(SPEC.dyn)) add(`${base}/dyn/${k}`, spec);
   if (strip.eqBands) {
     add(`${base}/eq/on`, SPEC.eqOn);
+    if (strip.geq) {
+      add(`${base}/eq/mode`, SPEC.eqMode);
+      for (const band of GEQ_BANDS) add(geqAddress(strip, band), SPEC.geq(band));
+    }
     EQ_DEFAULTS[strip.eqBands].forEach(([type, f], i) => {
       const b = `${base}/eq/${i + 1}`;
       add(`${b}/type`, SPEC.eqType(type));
@@ -200,6 +212,16 @@ export function stripParams(strip) {
   }
   return list;
 }
+
+/** Frequenza in Hz dal nome di una banda dell'EQ grafico: '1k25' -> 1250, '31.5' -> 31.5. */
+export function bandHz(label) {
+  const m = label.replace(/ [AB]$/, '').match(/^(\d+(?:\.\d+)?)(k(\d*))?$/);
+  if (!m) return NaN;
+  return m[2] ? Number(`${m[1]}.${m[3] || 0}`) * 1000 : Number(m[1]);
+}
+
+/** Banda dell'EQ grafico di un bus o del Main LR. */
+export const geqAddress = (strip, band) => `${strip.base}/geq/${band}`;
 
 /** Mandata n (1-6 bus, 7-10 effetti). */
 export const sendAddress = (strip, n) => `${strip.base}/mix/${pad2(n)}/level`;

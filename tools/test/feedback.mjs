@@ -187,5 +187,30 @@ function run(name, ms, draw, { sensitivity = 'medium', mode = 'show', setup } = 
   check('concerto: nessun notch nel primo secondo', !c.notches.some(n => n.t < 1000), JSON.stringify(c.notches.slice(0, 1)));
 }
 
+// 11. Uscita con l'EQ grafico attivo: il notch va sulla banda del grafico, non sul parametrico (escluso).
+{
+  let mixer;
+  const r = run('geq', 3000, spec => peak(spec, 62, -12), { mode: 'soundcheck', setup: m => { mixer = m.mixer; mixer.set('/lr/eq/mode', 1); } });
+  const f = 20 * 1000 ** (62 / 99); // ~1,5 kHz: la banda più vicina è 1k6
+  const g = mixer.values.get('/lr/geq/1k6');
+  check('EQ grafico: notch sulla banda 1.6k', r.notches.length > 0 && g !== undefined && g < 0.5, `${Math.round(f)} Hz, valore ${g}`);
+  check('EQ grafico: approfondito fino a -15 dB al massimo', r.notches.length >= 2 && r.notches.at(-1).gain >= -15 && r.notches.at(-1).gain < -6, JSON.stringify(r.notches.map(n => n.gain)));
+  check('EQ grafico: il parametrico non viene toccato', ![...mixer.values.keys()].some(a => /^\/lr\/eq\/\d/.test(a)), [...mixer.values.keys()].join(' '));
+}
+
+// 12. Promemoria Soundcheck / Concerto (feedback-coach.js).
+{
+  const { feedbackSituation } = await import(new URL('../../public/js/feedback-coach.js', import.meta.url));
+  const fill = (n, db) => Array.from({ length: n }, () => db);
+  const music = [...fill(240, -50), ...fill(60, -12)];
+  const silence = fill(300, -60);
+  check('coach: in Soundcheck con la musica consiglia Concerto', feedbackSituation({ enabled: true, mode: 'soundcheck', levels: music }) === 'to-show');
+  check('coach: in Soundcheck in silenzio nessun consiglio', feedbackSituation({ enabled: true, mode: 'soundcheck', levels: silence }) === null);
+  check('coach: Soundcheck da più di 25 minuti', feedbackSituation({ enabled: true, mode: 'soundcheck', levels: silence, soundcheckFor: 26 * 60_000 }) === 'soundcheck-long');
+  check('coach: feedback in Concerto senza musica da 5 minuti consiglia Soundcheck', feedbackSituation({ enabled: true, mode: 'show', levels: [...fill(295, -60), ...fill(5, -10)], alert: true }) === 'to-soundcheck');
+  check('coach: feedback tra due brani (musica poco fa) nessun consiglio', feedbackSituation({ enabled: true, mode: 'show', levels: [...fill(200, -12), ...fill(100, -60)], alert: true }) === null);
+  check('coach: rilevatore spento, mai consigli', feedbackSituation({ enabled: false, mode: 'soundcheck', levels: music }) === null);
+}
+
 console.log(failures ? `\n${failures} prove fallite` : '\ntutte le prove del rilevatore di feedback passate');
 process.exit(failures ? 1 : 0);

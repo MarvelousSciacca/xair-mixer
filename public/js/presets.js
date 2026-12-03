@@ -4,6 +4,9 @@
 
 import { EQ_TYPES, toNorm, defaultValue } from './params.js';
 import { ask, notify } from './dialogs.js';
+import { iconSvg, iconChoice, setIconChoice, guessIcon } from './icons.js';
+import { showHint } from './hints.js';
+import { t } from './i18n.js';
 
 // --- EQ (4 bande) -------------------------------------------------------------------------------
 // Banda: [tipo, frequenza Hz, guadagno dB, Q]. Gli shelf usano Q 0.7 (curva dolce, senza gobbe).
@@ -20,6 +23,17 @@ export const EQ_PRESETS = {
   tom: { name: 'Tom', bands: [['PEQ', 100, 2, 1.4], ['PEQ', 400, -4, 1.4], ['PEQ', 4000, 2, 1.4], ['HShv', 10000, -2, S]] },
   overhead: { name: 'Overhead / piatti', bands: [['LShv', 200, -2, S], ['PEQ', 500, -2, 1.2], ['PEQ', 4000, 0, 1], ['HShv', 10000, 2, S]] },
   keys: { name: 'Tastiere / piano', bands: [['LShv', 100, -1, S], ['PEQ', 300, -2, 1.2], ['PEQ', 3000, 1, 1], ['HShv', 10000, 1, S]] },
+  hihat: { name: 'Hi-hat', bands: [['LShv', 300, -3, S], ['PEQ', 800, -2, 1.2], ['PEQ', 5000, 1, 1], ['HShv', 10000, 2, S]] },
+  perc: { name: 'Percussioni', bands: [['LShv', 150, -2, S], ['PEQ', 400, -2, 1.2], ['PEQ', 4000, 2, 1], ['HShv', 10000, 1, S]] },
+  piano: { name: 'Pianoforte', bands: [['LShv', 100, -1, S], ['PEQ', 250, -2, 1.2], ['PEQ', 2500, 1.5, 1], ['HShv', 10000, 1.5, S]] },
+  organ: { name: 'Organo', bands: [['LShv', 100, 0, S], ['PEQ', 400, -2, 1.2], ['PEQ', 2000, 1, 1], ['HShv', 8000, -2, S]] },
+  synth: { name: 'Synth', bands: [['LShv', 80, 0, S], ['PEQ', 300, -2, 1.2], ['PEQ', 2500, 1, 1], ['HShv', 10000, 0, S]] },
+  sax: { name: 'Sax', bands: [['LShv', 150, -2, S], ['PEQ', 500, -2, 1.2], ['PEQ', 2500, 2, 1.2], ['HShv', 8000, -1, S]] },
+  trumpet: { name: 'Tromba', bands: [['LShv', 200, -2, S], ['PEQ', 800, 1, 1.2], ['PEQ', 3000, -2, 1.4], ['HShv', 10000, 1, S]] },
+  trombone: { name: 'Trombone', bands: [['LShv', 150, -1, S], ['PEQ', 500, -2, 1.2], ['PEQ', 2000, 1.5, 1.2], ['HShv', 8000, 1, S]] },
+  flute: { name: 'Flauto', bands: [['LShv', 300, -2, S], ['PEQ', 800, -1, 1.2], ['PEQ', 3000, 1, 1], ['HShv', 10000, 2, S]] },
+  violin: { name: 'Archi', bands: [['LShv', 250, -2, S], ['PEQ', 500, -1, 1.2], ['PEQ', 2500, -2, 1.4], ['HShv', 10000, 2, S]] },
+  accordion: { name: 'Fisarmonica', bands: [['LShv', 150, -1, S], ['PEQ', 600, -2, 1.2], ['PEQ', 3000, -1, 1.4], ['HShv', 9000, 1, S]] },
 };
 // Bande neutre (tipi e frequenze iniziali del mixer, guadagno 0).
 const FLAT = {
@@ -32,23 +46,39 @@ const gate = (mode, thr, range, attack, hold, release) => ({ mode, thr, range, a
 const comp = (thr, ratio, attack, release, mgain, det = 'PEAK') => ({ thr, ratio, attack, release, mgain, knee: 2, det });
 export const CHANNEL_PRESETS = [
   { group: 'Voci', items: [
-    { id: 'voice', name: 'Voce', hp: 100, dyn: comp(-18, '3.0', 10, 120, 3, 'RMS') },
-    { id: 'speech', name: 'Parlato (conferenza)', hp: 120, gate: gate('EXP2', -50, 10, 1, 100, 300), dyn: comp(-20, '4.0', 8, 150, 4, 'RMS') },
-    { id: 'choir', name: 'Cori', hp: 150, dyn: comp(-20, '3.0', 15, 150, 2, 'RMS') },
+    { id: 'voice', name: 'Voce', icon: 'mic', short: 'Voce', hp: 100, dyn: comp(-18, '3.0', 10, 120, 3, 'RMS') },
+    { id: 'speech', name: 'Parlato (conferenza)', icon: 'mic', short: 'Parlato', hp: 120, gate: gate('EXP2', -50, 10, 1, 100, 300), dyn: comp(-20, '4.0', 8, 150, 4, 'RMS') },
+    { id: 'choir', name: 'Cori', icon: 'choir', short: 'Cori', hp: 150, dyn: comp(-20, '3.0', 15, 150, 2, 'RMS') },
   ] },
   { group: 'Chitarre e basso', items: [
-    { id: 'acoustic', name: 'Chitarra acustica', hp: 90, dyn: comp(-20, '3.0', 20, 150, 2) },
-    { id: 'electric', name: 'Chitarra elettrica', hp: 90 },
-    { id: 'bass', name: 'Basso', hp: 35, dyn: comp(-20, '4.0', 20, 200, 3) },
+    { id: 'acoustic', name: 'Chitarra acustica', icon: 'acoustic', short: 'Chit Ac', hp: 90, dyn: comp(-20, '3.0', 20, 150, 2) },
+    { id: 'electric', name: 'Chitarra elettrica', icon: 'guitar', short: 'Chit El', hp: 90 },
+    { id: 'bass', name: 'Basso', icon: 'bass', short: 'Basso', hp: 35, dyn: comp(-20, '4.0', 20, 200, 3) },
   ] },
   { group: 'Batteria', items: [
-    { id: 'kick', name: 'Cassa', hp: 35, gate: gate('GATE', -35, 40, 0.5, 50, 150), dyn: comp(-18, '4.0', 10, 100, 2) },
-    { id: 'snare', name: 'Rullante', hp: 100, gate: gate('GATE', -35, 30, 0.5, 40, 120), dyn: comp(-18, '3.0', 10, 100, 2) },
-    { id: 'tom', name: 'Tom', hp: 70, gate: gate('GATE', -35, 30, 0.5, 80, 250) },
-    { id: 'overhead', name: 'Overhead / piatti', hp: 150 },
+    { id: 'kick', name: 'Cassa', icon: 'kick', short: 'Cassa', hp: 35, gate: gate('GATE', -35, 40, 0.5, 50, 150), dyn: comp(-18, '4.0', 10, 100, 2) },
+    { id: 'snare', name: 'Rullante', icon: 'snare', short: 'Rullante', hp: 100, gate: gate('GATE', -35, 30, 0.5, 40, 120), dyn: comp(-18, '3.0', 10, 100, 2) },
+    { id: 'tom', name: 'Tom', icon: 'tom', short: 'Tom', hp: 70, gate: gate('GATE', -35, 30, 0.5, 80, 250) },
+    { id: 'hihat', name: 'Hi-hat', icon: 'hihat', short: 'Hi-hat', hp: 250 },
+    { id: 'overhead', name: 'Overhead / piatti', icon: 'cymbal', short: 'OH', hp: 150 },
+    { id: 'perc', name: 'Percussioni', icon: 'perc', short: 'Perc', hp: 80, dyn: comp(-18, '3.0', 10, 120, 2) },
   ] },
   { group: 'Tastiere', items: [
-    { id: 'keys', name: 'Tastiere / piano', hp: 60, dyn: comp(-20, '2.0', 20, 200, 1) },
+    { id: 'keys', name: 'Tastiere / piano', icon: 'keys', short: 'Keys', hp: 60, dyn: comp(-20, '2.0', 20, 200, 1) },
+    { id: 'piano', name: 'Pianoforte', icon: 'piano', short: 'Piano', hp: 60, dyn: comp(-20, '2.0', 20, 200, 1) },
+    { id: 'organ', name: 'Organo', icon: 'organ', short: 'Organo', hp: 50 },
+    { id: 'synth', name: 'Synth', icon: 'synth', short: 'Synth', hp: 40 },
+  ] },
+  { group: 'Fiati e archi', items: [
+    { id: 'sax', name: 'Sax', icon: 'sax', short: 'Sax', hp: 100, dyn: comp(-18, '3.0', 10, 120, 2) },
+    { id: 'trumpet', name: 'Tromba', icon: 'trumpet', short: 'Tromba', hp: 120, dyn: comp(-16, '3.0', 5, 100, 2) },
+    { id: 'trombone', name: 'Trombone', icon: 'trombone', short: 'Trombone', hp: 70, dyn: comp(-16, '3.0', 5, 100, 2) },
+    { id: 'flute', name: 'Flauto', icon: 'flute', short: 'Flauto', hp: 200, dyn: comp(-20, '2.0', 15, 150, 1, 'RMS') },
+    { id: 'violin', name: 'Archi', icon: 'violin', short: 'Archi', hp: 150, dyn: comp(-20, '2.0', 15, 150, 1, 'RMS') },
+    { id: 'accordion', name: 'Fisarmonica', icon: 'accordion', short: 'Fisa', hp: 100, dyn: comp(-20, '2.0', 15, 150, 1) },
+  ] },
+  { group: 'Basi', items: [
+    { id: 'playback', name: 'Base / playback', icon: 'playback', short: 'Base', hp: 30 },
   ] },
 ];
 
@@ -160,7 +190,8 @@ export function presetMenu(scope, strip, params, kind) {
       });
       if (!ok) { select.value = ''; return; }
       write(channelValues(strip, p, params));
-      notify(`Preset "${p.name}" caricato`);
+      // la proposta di nome e icona dice già che il preset è caricato: un riquadro solo
+      if (!offerName(scope.mixer, strip, p)) notify(`Preset "${p.name}" caricato`);
     } else {
       write([...eqValues(strip, EQ_PRESETS[id].bands), [`${strip.base}/eq/on`, 1]]);
     }
@@ -186,3 +217,39 @@ export function presetMenu(scope, strip, params, kind) {
   return wrap;
 }
 
+// --- dopo un preset: nome e icona del canale ----------------------------------------------------
+/**
+ * Se il canale non si chiama già come lo strumento del preset, propone (senza bloccare) di
+ * rinominarlo con il nome corto e l'icona; oppure di mettere solo l'icona e lasciare il nome.
+ */
+export function offerName(mixer, strip, preset) {
+  if (!preset.icon || !mixer) return false;
+  const address = `${strip.base}/config/name`;
+  const name = mixer.get(address, '') || '';
+  const choice = iconChoice(strip.id);
+  const nameFits = guessIcon(name) === preset.icon;
+  const iconFits = choice === preset.icon || (choice === 'auto' && nameFits);
+  if (nameFits && iconFits) return false; // già a posto
+  const short = t(preset.short);
+  const actions = [];
+  if (!nameFits) {
+    actions.push({ label: 'Rinomina', primary: true, run: () => {
+      mixer.set(address, short.slice(0, 12), 's');
+      // se il nome nuovo porta già all'icona giusta resta automatica (segue i cambi di nome futuri)
+      setIconChoice(strip.id, guessIcon(short) === preset.icon ? 'auto' : preset.icon);
+    } });
+  }
+  if (!iconFits) actions.push({ label: 'Solo l’icona', primary: nameFits, run: () => setIconChoice(strip.id, preset.icon) });
+  actions.push({ label: 'No' });
+  return showHint({
+    id: `preset-name-${strip.id}`,
+    remember: false,
+    replace: true,
+    icon: iconSvg(preset.icon, 'hint-icon'),
+    title: nameFits ? `${t('Mettere l’icona')} ${t(preset.name)}?` : `${t('Chiamare il canale')} “${short}”?`,
+    text: nameFits
+      ? t('Il nome va già bene: aggiungo solo l’icona sulla strip.')
+      : `${t('Nome e icona sulla strip, come il preset appena caricato.')}${name ? ` ${t('Ora si chiama')} “${name}”.` : ''}`,
+    actions,
+  });
+}

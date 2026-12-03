@@ -1,4 +1,4 @@
-// Simulatore di mixer X Air (XR18): risponde agli stessi comandi OSC sulla porta 10024 di 127.0.0.1.
+// Simulatore di mixer X Air (XR18, o XR16/XR12 con model): risponde agli stessi comandi OSC sulla porta 10024 di 127.0.0.1.
 // Serve per sviluppare e provare l'app senza il mixer collegato.
 
 import dgram from 'node:dgram';
@@ -8,8 +8,6 @@ import { RTA_BINS, binFreq, freqBin, stripFilters, responseDb } from '../public/
 import { SPEC, stripParams, oscType, defaultValue, toNorm } from '../public/js/params.js';
 import { FX_SLOTS, FX_PARAM_COUNT, SIM_FX_TYPES, fxParams, fxTypeAddress, fxParamAddress } from '../public/js/fx.js';
 
-const NAME = 'XR18-SIM';
-const MODEL = 'XR18';
 const VERSION = '1.22';
 const METER_COUNT = 40;
 
@@ -132,7 +130,10 @@ function defaultState() {
 }
 
 // host: indirizzo annunciato in /xinfo; bind: dove ascoltare ('0.0.0.0' = raggiungibile dalla rete, per l'app).
-export function startSimulator({ host = '127.0.0.1', port = 10024, bind = host } = {}) {
+// model: XR18, XR16 o XR12 (stessi comandi; cambia solo il nome annunciato). Anche da SIM_MODEL.
+export function startSimulator({ host = '127.0.0.1', port = 10024, bind = host, model = process.env.SIM_MODEL || 'XR18' } = {}) {
+  const MODEL = model;
+  const NAME = `${model}-SIM`;
   const state = defaultState();
   // Snapshot: copie dello stato del mix (tutto tranne stato e snapshot stessi).
   const snaps = new Map();
@@ -280,6 +281,7 @@ export function startSimulator({ host = '127.0.0.1', port = 10024, bind = host }
     const wants = path => [...clients.values()].filter(c => (c.meters.get(path) ?? 0) > now);
     const meterClients = wants('/meters/1');
     const rtaClients = wants(RTA_METERS);
+    const inputClients = wants('/meters/2'); // ingressi fisici dopo il preamp (gain automatico)
 
     if (fb) {
       const s = strips.find(x => x.id === fb.out);
@@ -291,7 +293,7 @@ export function startSimulator({ host = '127.0.0.1', port = 10024, bind = host }
         fb = null;
       }
     }
-    if (!meterClients.length && !rtaClients.length) return;
+    if (!meterClients.length && !rtaClients.length && !inputClients.length) return;
 
     const t = (now - start) / 1000;
     const levels = new Array(METER_COUNT).fill(-128);
@@ -349,6 +351,17 @@ export function startSimulator({ host = '127.0.0.1', port = 10024, bind = host }
     const music = [...levels]; // livelli senza feedback: lo spettro "musicale" non sale col fischio
     if (fb) for (const i of strips.find(x => x.id === fb.out).meters) levels[i] = powerSum(levels[i], fb.level);
 
+    if (inputClients.length) {
+      // il livello in ingresso segue il gain del preamp (riferimento: +20 dB); satura a 0 dBFS
+      const ins = new Array(36).fill(-128);
+      for (let i = 0; i < 16; i++) {
+        const g = value(`/headamp/${pad2(i + 1)}/gain`);
+        const gainDb = g === undefined ? 20 : -12 + g * 72;
+        ins[i] = Math.min(0, music[i] + gainDb - 20);
+      }
+      const args = meterBlob(ins);
+      for (const c of inputClients) sendTo(c.rinfo, '/meters/2', args);
+    }
     if (meterClients.length) {
       const args = meterBlob(levels);
       for (const c of meterClients) sendTo(c.rinfo, '/meters/1', args);

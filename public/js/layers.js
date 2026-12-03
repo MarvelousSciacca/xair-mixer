@@ -154,5 +154,5 @@ export function createLayers({ mixer, strips, stripEls, stripsEl, tabsEl, links,
   });
 
   renderTabs();
-  return { show, has: id => layers.some(l => l.id === id) };
+  return { show, has: id => layers.some(l => l.id === id), list: () => layers.map(({ id, name }) => ({ id, name })) };
 }

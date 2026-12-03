@@ -23,7 +23,7 @@ function svgEl(tag, attrs = {}, parent) {
   return el;
 }
 
-const rtaPref = {
+export const rtaPref = {
   get() {
     try { return localStorage.getItem(RTA_PREF) !== '0'; } catch { return true; }
   },

@@ -1,20 +1,24 @@
 // Pannello di modifica del canale: Ingresso (preamp), Gate, EQ, Compressore.
 
-import { SPEC, paramMap, sendAddress } from './params.js';
+import { SPEC, paramMap, sendAddress, geqAddress, GEQ_BANDS } from './params.js';
 import { Scope, knob, toggle, choice, bitToggle } from './controls.js';
 import { ZERO_DB } from './mixer.js';
-import { AUTOMIX } from './model.js';
+import { AUTOMIX, rtaSource } from './model.js';
 import { fxControls } from './fx-ui.js';
 import { eqGraph, dynGraph, BAND_COLORS } from './graphs.js';
 import { eqTypePicker, bandTitle } from './eq-ui.js';
+import { geqControls } from './geq-ui.js';
 import { presetMenu } from './presets.js';
 import { isCut } from './dsp.js';
 import { applyColor } from './ui.js';
 import { copyStrip, pasteStrip, clipboardSource } from './clipboard.js';
 import { announce } from './a11y.js';
+import { markInputOptions, currentModel } from './models.js';
+import { openGainAssist } from './gain-assist.js';
 
 const TABS = [
-  { id: 'input', label: 'Ingresso', has: s => s.headamp || s.preamp || s.insert || s.source },
+  // l'Aux ha solo la scelta Aux In / USB: sui modelli senza USB non c'è niente da mostrare
+  { id: 'input', label: 'Ingresso', has: s => s.headamp || s.preamp || s.insert || (s.source && (s.source !== 'aux' || currentModel().usb)) },
   { id: 'gate', label: 'Gate', has: s => s.gate },
   { id: 'eq', label: 'EQ', has: s => s.eqBands },
   { id: 'dyn', label: 'Compressore', has: s => s.dyn },
@@ -87,9 +91,24 @@ export function createEditor(mixer, strips, { rta = null, feedback = null, links
       if (s.source) parts.push(sourceSection(sc, s, params));
       if (s.headamp) {
         const ha = `/headamp/${String(s.headamp).padStart(2, '0')}`;
-        parts.push(section('Preamp',
-          knob(sc, `${ha}/gain`, p(`${ha}/gain`), { big: true }),
-          toggle(sc, `${ha}/phantom`, SPEC.phantom, { className: 'warn' })));
+        const phantom = toggle(sc, `${ha}/phantom`, SPEC.phantom, { className: 'warn' });
+        phantom.dataset.mic = String(s.headamp); // +48V solo sugli ingressi microfonici del modello
+        // gain automatico: misura, propone e cambia solo dopo conferma (gain-assist.js); non con la sorgente USB
+        const auto = h('button', 'btn ghost gain-auto-btn', 'Gain automatico');
+        auto.type = 'button';
+        auto.addEventListener('click', () => openGainAssist(mixer, s, { links }));
+        if (s.source) {
+          const usb = () => { auto.hidden = !!mixer.get(`${s.base}/preamp/rtnsw`, 0); };
+          usb();
+          sc.on(`${s.base}/preamp/rtnsw`, usb);
+        }
+        const pre = section('Preamp', knob(sc, `${ha}/gain`, p(`${ha}/gain`), { big: true }), phantom, auto);
+        pre.dataset.input = String(s.headamp);
+        parts.push(pre);
+        // XR12: i canali 13-16 non hanno una presa loro, prendono uno degli ingressi 1-12
+        const note = h('p', 'fx-note', 'Questo canale non ha una presa sua: prende l\'ingresso scelto in Sorgente. Il guadagno si regola sul canale con lo stesso numero dell\'ingresso.');
+        note.dataset.noInput = String(s.headamp);
+        parts.push(note);
       }
       if (s.preamp) {
         parts.push(section('Fase e Low Cut',
@@ -227,9 +246,32 @@ export function createEditor(mixer, strips, { rta = null, feedback = null, links
         bands.append(col);
       }
       columns[0].classList.add('selected');
-      const head = section(null, toggle(sc, `${s.base}/eq/on`, SPEC.eqOn, { label: 'EQ attivo', className: 'big' }), presetMenu(sc, s, params, 'eq'));
+      const presets = presetMenu(sc, s, params, 'eq');
+      const head = section(null, toggle(sc, `${s.base}/eq/on`, SPEC.eqOn, { label: 'EQ attivo', className: 'big' }), presets);
       const hint = h('p', 'eq-hint', 'Trascina i punti sul grafico: in orizzontale la frequenza, in verticale il guadagno. Due dita o la rotella del mouse cambiano la larghezza della banda (Q). Doppio tocco: guadagno a zero.');
-      return [head, box, hint, bands];
+      if (!s.geq) return [head, box, hint, bands];
+
+      // Bus e Main LR: al posto del parametrico, un EQ grafico a 31 bande (per le casse e le spie).
+      const mode = `${s.base}/eq/mode`;
+      head.querySelector('.ed-row').insertBefore(choice(sc, mode, SPEC.eqMode), presets);
+      const peq = h('div', 'eq-peq');
+      peq.append(box, hint, bands);
+      const geq = h('div', 'eq-geq');
+      geq.append(
+        h('p', 'fx-note', 'Grafico: 31 cursori, uno per frequenza, come un EQ da rack. TrueEQ è uguale ma corregge l’effetto delle bande vicine, così la curva suona come la disegni.'),
+        geqControls(sc, [{
+          title: '31 bande',
+          bands: GEQ_BANDS.map(b => ({ address: geqAddress(s, b), spec: params.get(geqAddress(s, b)) })),
+          level: null,
+        }], { rta: rta && { manager: rta, source: rtaSource(s) } }));
+      const show = m => {
+        peq.hidden = !!m;
+        presets.hidden = !!m;
+        geq.hidden = !m;
+      };
+      show(sc.get(mode, SPEC.eqMode));
+      sc.on(mode, show);
+      return [head, peq, geq];
     },
   };
 
@@ -238,14 +280,18 @@ export function createEditor(mixer, strips, { rta = null, feedback = null, links
     const sw = `${s.base}/preamp/rtnsw`;
     const analog = h('div', 'src-group');
     const usb = h('div', 'src-group');
-    if (s.source === 'ch') analog.append(choice(sc, `${s.base}/config/insrc`, params.get(`${s.base}/config/insrc`)));
+    if (s.source === 'ch') analog.append(markInputOptions(choice(sc, `${s.base}/config/insrc`, params.get(`${s.base}/config/insrc`))));
+    usb.dataset.need = 'usb'; // XR12 e XR16 non hanno l'interfaccia audio USB
     usb.append(choice(sc, `${s.base}/config/rtnsrc`, params.get(`${s.base}/config/rtnsrc`)));
     usb.append(knob(sc, `${s.base}/preamp/rtntrim`, SPEC.rtntrim));
     sc.on(sw, v => {
       analog.classList.toggle('inactive', !!v);
       usb.classList.toggle('inactive', !v);
     });
-    const sec = section('Sorgente', choice(sc, sw, SPEC.rtnsw), analog, usb);
+    const swChoice = choice(sc, sw, SPEC.rtnsw);
+    swChoice.dataset.need = 'usb';
+    const sec = section('Sorgente', swChoice, analog, usb);
+    if (s.source === 'aux') sec.dataset.need = 'usb'; // senza USB l'Aux prende solo Aux In: niente da scegliere
     if (s.source === 'aux') sec.append(h('p', 'fx-note', 'Con "Analogico" il canale riceve l\'ingresso Aux In; con "USB" una coppia di ritorni dal computer.'));
     return sec;
   }

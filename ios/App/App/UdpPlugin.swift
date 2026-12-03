@@ -4,6 +4,7 @@ import Capacitor
 import Darwin
 import AVFoundation
 import CoreMIDI
+import Security
 
 /// UDP per l'app iOS: stessa interfaccia del plugin Android (UdpPlugin.java).
 /// Un solo socket su porta casuale; i pacchetti ricevuti arrivano al JavaScript come evento
@@ -25,6 +26,7 @@ public class UdpPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "screenReader", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "midiStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "haptic", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "deviceKey", returnType: CAPPluginReturnPromise),
     ]
 
     private var fd: Int32 = -1
@@ -160,6 +162,50 @@ public class UdpPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.selectionFeedback.prepare()
             }
             call.resolve()
+        }
+    }
+
+    // MARK: - Identità del dispositivo (licenza)
+
+    // Un codice casuale salvato nel Portachiavi: resta anche disinstallando e reinstallando l'app (così la
+    // prova non ricomincia) e, con "ThisDeviceOnly", non passa a un altro iPhone con i backup.
+    // Il JavaScript ne usa solo un'impronta (license.js).
+    private let keyService = "it.airdesk.device"
+    private let keyAccount = "device-key"
+
+    private func readDeviceKey() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keyService,
+            kSecAttrAccount as String: keyAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @objc func deviceKey(_ call: CAPPluginCall) {
+        if let id = readDeviceKey() {
+            call.resolve(["id": id])
+            return
+        }
+        let id = UUID().uuidString
+        let add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keyService,
+            kSecAttrAccount as String: keyAccount,
+            kSecValueData as String: Data(id.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecSuccess {
+            call.resolve(["id": id])
+        } else if let saved = readDeviceKey() {
+            call.resolve(["id": saved]) // salvato nel frattempo da un'altra chiamata
+        } else {
+            call.reject("Portachiavi non disponibile (\(status))")
         }
     }
 

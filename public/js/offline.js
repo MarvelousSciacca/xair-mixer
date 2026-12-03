@@ -9,6 +9,8 @@ import { FX_SLOTS, FX_PARAM_COUNT, fxParams, fxTypeAddress, fxParamAddress } fro
 export const OFFLINE_IP = 'senza-mixer';
 const STATE_KEY = 'xair.offline';
 export const LAST_MIX_KEY = 'xair.lastMix';
+/** Modello del mixer virtuale, scelto dall'utente (XR18, XR16, XR12). */
+export const VIRTUAL_MODEL_KEY = 'airdesk.virtualModel';
 const SAVE_MS = 500;
 
 /** Valore iniziale "neutro" di un parametro: fader a 0 dB, canali accesi, mandate chiuse… */
@@ -131,7 +133,7 @@ export class OfflineTransport {
 
   send(address, args = []) {
     const state = this.state ?? (this.state = this._load());
-    if (address === '/xinfo') return this._reply('/xinfo', [OFFLINE_IP, 'Senza mixer', 'XR18', '—'].map(value => ({ type: 's', value })));
+    if (address === '/xinfo') return this._reply('/xinfo', [OFFLINE_IP, 'Senza mixer', this.storage.get(VIRTUAL_MODEL_KEY) || 'XR18', '—'].map(value => ({ type: 's', value })));
     if (address === '/xremote' || address === '/meters' || address.startsWith('/-action') || /^\/-snap\/(load|save|delete)$/.test(address)) return;
     if (args.length) {
       state.set(address, [args[0].type, args[0].value]);

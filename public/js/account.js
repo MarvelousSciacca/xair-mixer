@@ -19,6 +19,7 @@ const ERRORS = {
   'no-license': 'Questa email non ha ancora una licenza.',
   session: 'Accedi di nuovo con la tua email.',
   server: 'Qualcosa non ha funzionato. Riprova tra poco.',
+  changes: 'Hai già cambiato 3 dispositivi negli ultimi 30 giorni. Potrai liberarne un altro dal {0}.',
 };
 
 /** license: createLicense(...). platform: 'ios' | 'android' | 'web'. buyUrl: pagina di acquisto. */
@@ -46,8 +47,9 @@ export function createAccount({ license, platform, buyUrl, openUrl = url => wind
   let deviceList = null;
   let limitReached = false;
 
-  const showError = code => {
-    errorEl.textContent = code ? t(ERRORS[code] ?? ERRORS.server) : '';
+  const showError = (code, data = {}) => {
+    const when = data.retryAt ? new Date(data.retryAt).toLocaleDateString() : '';
+    errorEl.textContent = code ? t(ERRORS[code] ?? ERRORS.server, when) : '';
     errorEl.hidden = !code;
   };
 
@@ -56,7 +58,7 @@ export function createAccount({ license, platform, buyUrl, openUrl = url => wind
     busy = true;
     dialog.classList.add('busy');
     showError(null);
-    try { await fn(); } catch (e) { showError(e.code ?? 'server'); if (e.code === 'limit') { limitReached = true; deviceList = e.data.devices; step = 'devices'; } if (e.code === 'session') step = 'email'; }
+    try { await fn(); } catch (e) { showError(e.code ?? 'server', e.data); if (e.code === 'limit') { limitReached = true; deviceList = e.data.devices; step = 'devices'; } if (e.code === 'session') step = 'email'; }
     busy = false;
     dialog.classList.remove('busy');
     render();
@@ -67,10 +69,15 @@ export function createAccount({ license, platform, buyUrl, openUrl = url => wind
     const card = $('.ac-status');
     card.dataset.kind = s.kind;
     const [title, detail] = {
-      licensed: ['AirDesk è attivo', t('Collegato a {0}. Funziona anche senza internet.', s.email ?? '')],
+      licensed: ['AirDesk è attivo', s.renewIn
+        ? t('Collega il dispositivo a internet entro {0} giorni per rinnovare la licenza.', s.renewIn)
+        : t('Collegato a {0}. Funziona anche senza internet.', s.email ?? '')],
+      renew: ['Serve internet per rinnovare la licenza', 'Una volta al mese AirDesk controlla la licenza su internet, e da troppo tempo non ci riesce. Collega il dispositivo a internet: si rinnova da sola in pochi secondi.'],
       trial: [t('Prova gratuita: {0} giorni rimasti', s.daysLeft), 'Tutte le funzioni sbloccate. Poi serve la licenza per collegarsi al mixer.'],
       'trial-unstarted': [t('{0} giorni di prova gratuita', s.daysLeft), 'Partono al primo collegamento a un mixer.'],
-      expired: ['La prova è finita', 'Per collegarti al mixer accedi con l’email con cui hai comprato AirDesk. Il mixer virtuale resta libero.'],
+      expired: s.noTrial
+        ? ['Accedi con la tua licenza', 'Nel browser non c’è la prova gratuita: scarica l’app, oppure accedi con l’email con cui hai comprato AirDesk.']
+        : ['La prova è finita', 'Per collegarti al mixer accedi con l’email con cui hai comprato AirDesk. Il mixer virtuale resta libero.'],
     }[s.kind] ?? ['', ''];
     $('.ac-title').textContent = title;
     $('.ac-detail').textContent = detail;
@@ -180,6 +187,7 @@ export function createAccount({ license, platform, buyUrl, openUrl = url => wind
 
   async function open() {
     showError(null);
+    if (license.state().kind === 'renew') license.check({ force: true }); // se c'è rete si rinnova subito
     const s = license.state();
     if (s.kind === 'licensed' && license.hasSession()) {
       step = 'devices';
@@ -204,8 +212,9 @@ export function createAccount({ license, platform, buyUrl, openUrl = url => wind
     const sync = () => {
       const s = license.state();
       text.textContent = s.kind === 'licensed' ? t('Attivo · {0}', s.email)
+        : s.kind === 'renew' ? t('Serve internet per rinnovare la licenza')
         : s.kind === 'trial' ? t('Prova gratuita: {0} giorni rimasti', s.daysLeft)
-        : s.kind === 'expired' ? t('La prova è finita') : t('{0} giorni di prova gratuita', s.daysLeft);
+        : s.kind === 'expired' ? t(s.noTrial ? 'Accedi con la tua licenza' : 'La prova è finita') : t('{0} giorni di prova gratuita', s.daysLeft);
     };
     license.onChange(sync);
     sync();

@@ -5,7 +5,7 @@ import { Scope, knob, choice, stepper } from './controls.js';
 import { FX_TYPE_SPEC, FX_PARAM_COUNT, FX_TYPES, fxTypeAddress, fxParamAddress, fxParams, tapIndex } from './fx.js';
 import { isContinuous, toNorm } from './params.js';
 import { TapTempo, bpm } from './tap.js';
-import { geqControls, GEQ_CODES } from './geq-ui.js';
+import { geqControls, fxGeqBanks, GEQ_CODES } from './geq-ui.js';
 
 const GENERIC = (i, label = `Par ${i + 1}`) => ({ kind: 'lin', label, min: 0, max: 100, unit: '%', def: 50 });
 
@@ -48,7 +48,7 @@ export function fxControls(mixer, sc, slot) {
     grid.classList.toggle('is-geq', isGeq);
     if (isGeq) {
       note.textContent = '';
-      grid.append(geqControls(inner, slot, params));
+      grid.append(geqControls(inner, fxGeqBanks(slot, params)));
       return;
     }
     // (i range ancora da confermare sul mixer vero sono in FX_VERIFIED, fx.js: nessun avviso all'utente)

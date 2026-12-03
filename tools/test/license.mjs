@@ -1,5 +1,7 @@
 // Prove delle licenze: prova di 14 giorni, orologio spostato, accesso con codice, 3 dispositivi,
-// funzionamento offline, gettoni falsificati o di un altro dispositivo, dispositivo tolto da un altro.
+// funzionamento offline, gettoni falsificati o di un altro dispositivo, dispositivo tolto da un altro,
+// e i trucchi: reinstallare per rifare la prova, copiare i dati su un altro telefono, restare sempre
+// offline, prestare l'account cambiando dispositivo a rotazione.
 // Uso: cd tools/test && npm test
 
 import path from 'node:path';
@@ -8,7 +10,7 @@ import { webcrypto } from 'node:crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
-const { createLicense, TRIAL_DAYS } = await import(`${ROOT}/public/js/license.js`);
+const { createLicense, TRIAL_DAYS, TOKEN_DAYS, RENEW_WARN_DAYS } = await import(`${ROOT}/public/js/license.js`);
 const { createLicenseServer, newKeyPair } = await import(`${ROOT}/server/license-server.js`);
 
 let failed = 0;
@@ -107,15 +109,29 @@ await test('licenza: 3 dispositivi sì, il quarto trova i posti pieni', async ()
   assert(err?.code === 'limit' && err.data.devices.length === 3, 'posti pieni con elenco');
 });
 
-await test('licenza: funziona offline dopo l\'attivazione (anche al riavvio)', async () => {
+await test('licenza: funziona offline dopo l\'attivazione (anche al riavvio), fino a 45 giorni', async () => {
   online = false;
-  const lic = device(phones[0]);
-  await lic.init();
-  assert(lic.state().kind === 'licensed' && lic.canControl(), 'offline resta attiva');
-  clock += 400 * DAY;
-  await lic.init();
-  assert(lic.state().kind === 'licensed', 'anche dopo un anno senza rete');
-  online = true;
+  const startClock = clock;
+  try {
+    const lic = device(phones[0]);
+    await lic.init();
+    assert(lic.state().kind === 'licensed' && lic.canControl(), 'offline resta attiva');
+    clock += 20 * DAY;
+    await lic.init();
+    assert(lic.state().kind === 'licensed' && lic.state().renewIn === null, 'dopo 20 giorni senza rete, nessun avviso');
+    clock += (RENEW_WARN_DAYS - 20 + 5) * DAY;
+    await lic.init();
+    assert(lic.state().kind === 'licensed' && lic.state().renewIn === TOKEN_DAYS - RENEW_WARN_DAYS - 5, `avviso: ${JSON.stringify(lic.state())}`);
+    clock += 15 * DAY;
+    await lic.init();
+    assert(lic.state().kind === 'renew' && !lic.canControl(), 'dopo 50 giorni senza rete va rinnovata');
+    online = true;
+    await lic.check();
+    assert(lic.state().kind === 'licensed' && lic.state().renewIn === null && lic.canControl(), 'con la rete si rinnova da sola');
+  } finally {
+    online = true;
+    clock = startClock; // le prove dopo partono dallo stesso giorno
+  }
 });
 
 await test('licenza: liberare un posto, il dispositivo tolto perde la licenza al controllo', async () => {
@@ -159,11 +175,14 @@ await test('sicurezza: gettone modificato o firmato con un\'altra chiave non val
 
 await test('controllo silenzioso senza rete: non toglie la licenza', async () => {
   online = false;
-  const lic = device(phones[1]);
-  await lic.init();
-  await lic.check({ force: true });
-  assert(lic.state().kind === 'licensed', 'resta attiva');
-  online = true;
+  try {
+    const lic = device(phones[1]);
+    await lic.init();
+    await lic.check({ force: true });
+    assert(lic.state().kind === 'licensed', 'resta attiva');
+  } finally {
+    online = true;
+  }
 });
 
 await test('esci: libera il posto', async () => {
@@ -172,6 +191,77 @@ await test('esci: libera il posto', async () => {
   const before = server.devices(buyer).length;
   await lic.signOut();
   assert(server.devices(buyer).length === before - 1 && lic.state().kind !== 'licensed', 'posto liberato');
+});
+
+// --- trucchi --------------------------------------------------------------------------------------
+const hw = id => ({ hardwareId: async () => id });
+
+await test('reinstallare l\'app non fa ripartire la prova', async () => {
+  const first = device(memStorage(), hw('iphone-A'));
+  await first.init();
+  first.startTrial();
+  await new Promise(r => setTimeout(r, 0)); // la prova arriva al server
+  clock += 10 * DAY;
+  const reinstalled = device(memStorage(), hw('iphone-A')); // dati dell'app cancellati
+  await reinstalled.init();
+  await new Promise(r => setTimeout(r, 0));
+  assert(reinstalled.state().kind === 'trial' && reinstalled.state().daysLeft === 4, `prova: ${JSON.stringify(reinstalled.state())}`);
+  reinstalled.startTrial();
+  assert(reinstalled.state().daysLeft === 4, 'startTrial non la allunga');
+  const otherPhone = device(memStorage(), hw('iphone-B'));
+  await otherPhone.init();
+  assert(otherPhone.state().kind === 'trial-unstarted', 'un altro telefono ha la sua prova');
+  clock -= 10 * DAY;
+});
+
+await test('copiare i dati dell\'app su un altro telefono non porta la licenza', async () => {
+  const email = 'copia@band.it';
+  server.grant(email);
+  const a = memStorage();
+  const lic = device(a, hw('phone-1'));
+  await lic.init();
+  await signIn(lic, email);
+  await lic.activate();
+  assert(lic.state().kind === 'licensed', 'attivo sul primo');
+  const copy = memStorage();
+  for (const [k, v] of a.m) copy.set(k, v); // backup ripristinato su un altro telefono
+  const other = device(copy, hw('phone-2'));
+  await other.init();
+  assert(other.state().kind !== 'licensed', 'sul secondo telefono non vale');
+  const same = device(memStorage(), hw('phone-1'));
+  await same.init();
+  assert(same.state().kind !== 'licensed', 'reinstallato senza dati: serve di nuovo l\'accesso (il gettone non c\'è)');
+});
+
+await test('browser senza identità di sistema: niente prova, la licenza sì', async () => {
+  const web = createLicense({ storage: memStorage(), config, platform: 'web', fetchImpl: net, now: () => clock });
+  await web.init();
+  assert(web.state().kind === 'expired' && web.state().noTrial && !web.canControl(), 'nel browser niente prova');
+  web.startTrial();
+  assert(web.state().kind === 'expired', 'non parte');
+  const desktop = createLicense({ storage: memStorage(), config, platform: 'web', fetchImpl: net, now: () => clock, ...hw('mac-1') });
+  await desktop.init();
+  assert(desktop.state().kind === 'trial-unstarted', 'app per computer: prova sì');
+});
+
+await test('account prestato a rotazione: al massimo 3 cambi di dispositivo ogni 30 giorni', async () => {
+  const email = 'giro@band.it';
+  server.grant(email);
+  const phonesR = [0, 1, 2, 3, 4].map(i => device(memStorage(), hw(`giro-${i}`)));
+  for (const p of phonesR.slice(0, 3)) { await p.init(); await signIn(p, email); await p.activate(); }
+  const extra = phonesR[3];
+  await extra.init();
+  await signIn(extra, email);
+  for (let i = 0; i < 3; i++) {
+    await phonesR[i].removeDevice(phonesR[i].deviceId());
+  }
+  let err = null;
+  await extra.activate();
+  try { await extra.removeDevice(phonesR[3].deviceId()); } catch (e) { err = e; }
+  assert(err?.code === 'changes' && err.data.retryAt > clock, `quarto cambio: ${err?.code}`);
+  clock += 31 * DAY;
+  await extra.removeDevice(phonesR[3].deviceId());
+  assert(extra.state().kind !== 'licensed', 'dopo 30 giorni si può cambiare di nuovo');
 });
 
 if (failed) { console.log(`\n${failed} prove delle licenze FALLITE`); process.exit(1); }
